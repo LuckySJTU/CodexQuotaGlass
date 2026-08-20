@@ -36,7 +36,15 @@ public struct RateLimitWindow: Codable, Equatable, Identifiable, Sendable {
   }
 
   public var isAvailable: Bool {
-    windowMinutes > 0 && limitID != "unavailable"
+    windowMinutes > 0 && limitID != "unavailable" && !isSparkSpecificLimit
+  }
+
+  public var isSparkSpecificLimit: Bool {
+    guard let limitName else {
+      return false
+    }
+
+    return limitName.localizedCaseInsensitiveContains("spark")
   }
 
   public var remainingFraction: Double {

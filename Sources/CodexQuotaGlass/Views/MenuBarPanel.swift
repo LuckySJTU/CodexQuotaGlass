@@ -39,7 +39,7 @@ struct MenuBarPanel: View {
 
         Button {
           Task {
-            await model.refresh(forceLocalUsage: true)
+            await model.refresh(forceLocalUsage: true, forceAccountInfo: true)
           }
         } label: {
           Image(systemName: "arrow.clockwise")

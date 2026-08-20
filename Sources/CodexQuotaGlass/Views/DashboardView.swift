@@ -386,7 +386,7 @@ private struct DashboardActionsCard: View {
 
         Button {
           Task {
-            await model.refresh(forceLocalUsage: true)
+            await model.refresh(forceLocalUsage: true, forceAccountInfo: true)
           }
         } label: {
           Label(model.isRefreshing ? "刷新中" : "刷新", systemImage: "arrow.clockwise")

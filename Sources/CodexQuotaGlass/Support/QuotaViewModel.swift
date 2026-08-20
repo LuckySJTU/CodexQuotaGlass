@@ -23,9 +23,16 @@ final class QuotaViewModel: ObservableObject {
   private let accountClient: CodexAccountAPIClient
   private let localUsageProvider: CodexLocalUsageProvider
   private let appUpdateManager: AppUpdateManager
-  private let minimumLocalUsageRefreshInterval: TimeInterval = 5 * 60
+  private let autoRefreshIntervalNanoseconds: UInt64 = 10 * 60 * 1_000_000_000
+  private let minimumLocalUsageRefreshInterval: TimeInterval = 30 * 60
+  private let minimumAccountInfoRefreshInterval: TimeInterval = 24 * 60 * 60
+  private let widgetReloadDebounceNanoseconds: UInt64 = 2 * 1_000_000_000
   private var autoRefreshTask: Task<Void, Never>?
+  private var pendingWidgetReloadTask: Task<Void, Never>?
   private var lastLocalUsageRefreshAt: Date?
+  private var lastAccountInfoRefreshAt: Date?
+  private var lastWidgetSnapshot: QuotaSnapshot?
+  private var lastWidgetLocalUsageSummary: CodexLocalUsageSummary?
 
   init(
     provider: CodexQuotaProvider = CodexQuotaProvider(),
@@ -72,6 +79,7 @@ final class QuotaViewModel: ObservableObject {
 
   deinit {
     autoRefreshTask?.cancel()
+    pendingWidgetReloadTask?.cancel()
   }
 
   func startAutoRefresh() {
@@ -79,19 +87,20 @@ final class QuotaViewModel: ObservableObject {
       return
     }
 
+    let refreshInterval = autoRefreshIntervalNanoseconds
     autoRefreshTask = Task { [weak self] in
       await self?.refresh()
       await self?.checkForUpdatesIfNeeded()
 
       while !Task.isCancelled {
-        try? await Task.sleep(nanoseconds: 60_000_000_000)
+        try? await Task.sleep(nanoseconds: refreshInterval)
         await self?.refresh()
         await self?.checkForUpdatesIfNeeded()
       }
     }
   }
 
-  func refresh(forceLocalUsage: Bool = false) async {
+  func refresh(forceLocalUsage: Bool = false, forceAccountInfo: Bool = false) async {
     guard !isRefreshing else {
       return
     }
@@ -101,8 +110,10 @@ final class QuotaViewModel: ObservableObject {
       isRefreshing = false
     }
 
-    Task { [weak self] in
-      await self?.refreshLocalUsage(force: forceLocalUsage)
+    if shouldRefreshLocalUsage(force: forceLocalUsage) {
+      Task { [weak self] in
+        await self?.refreshLocalUsage(force: forceLocalUsage)
+      }
     }
 
     guard provider.apiClient.tokenStore.hasPrivateAuth else {
@@ -116,10 +127,12 @@ final class QuotaViewModel: ObservableObject {
         try await provider.refresh()
       }.value
       isLoggedIn = true
-      snapshot = refreshed
-      statusText = "更新于 \(QuotaFormatting.capturedTime(refreshed.capturedAt))"
-      await refreshAccountInfo(fallbackSnapshot: refreshed)
-      reloadSystemSurfaces()
+      let refreshedSnapshot = snapshotPreservingAccountFields(refreshed)
+      snapshot = refreshedSnapshot
+      persistSnapshotIfAccountFieldsWerePreserved(refreshedSnapshot, original: refreshed)
+      statusText = "更新于 \(QuotaFormatting.capturedTime(refreshedSnapshot.capturedAt))"
+      await refreshAccountInfo(fallbackSnapshot: refreshedSnapshot, force: forceAccountInfo)
+      reloadSystemSurfaces(snapshot: snapshot)
     } catch {
       let cached = provider.loadCachedOrPlaceholder()
       snapshot = cached
@@ -135,13 +148,7 @@ final class QuotaViewModel: ObservableObject {
       return
     }
 
-    let now = Date()
-    if
-      !force,
-      localUsageSummary.parsedEventCount > 0,
-      let lastLocalUsageRefreshAt,
-      now.timeIntervalSince(lastLocalUsageRefreshAt) < minimumLocalUsageRefreshInterval
-    {
+    if !shouldRefreshLocalUsage(force: force) {
       return
     }
 
@@ -159,16 +166,26 @@ final class QuotaViewModel: ObservableObject {
     try? await Task.detached(priority: .utility) {
       try CodexLocalUsageSummaryCache().save(summary)
     }.value
-    reloadSystemSurfaces()
+    reloadSystemSurfaces(localUsageSummary: summary)
   }
 
-  func refreshAccountInfo(fallbackSnapshot: QuotaSnapshot? = nil) async {
+  func refreshAccountInfo(fallbackSnapshot: QuotaSnapshot? = nil, force: Bool = false) async {
     guard isLoggedIn else {
       accountInfo = nil
       accountInfoStatusText = "去登录"
       return
     }
 
+    let now = Date()
+    if
+      !force,
+      let lastAccountInfoRefreshAt,
+      now.timeIntervalSince(lastAccountInfoRefreshAt) < minimumAccountInfoRefreshInterval
+    {
+      return
+    }
+
+    lastAccountInfoRefreshAt = now
     let accountClient = accountClient
 
     do {
@@ -266,7 +283,7 @@ final class QuotaViewModel: ObservableObject {
 
       statusText = "登录成功，正在刷新"
       isLoggedIn = true
-      await refresh(forceLocalUsage: true)
+      await refresh(forceLocalUsage: true, forceAccountInfo: true)
     } catch {
       statusText = "登录失败：\(error.localizedDescription)"
     }
@@ -281,7 +298,7 @@ final class QuotaViewModel: ObservableObject {
 
       statusText = didImport ? "已从 Codex 快捷登录，正在刷新" : "已使用私有登录"
       isLoggedIn = true
-      await refresh(forceLocalUsage: true)
+      await refresh(forceLocalUsage: true, forceAccountInfo: true)
     } catch {
       statusText = "导入失败：\(error.localizedDescription)"
     }
@@ -355,9 +372,43 @@ final class QuotaViewModel: ObservableObject {
     return accountInfo.rawSummaryText
   }
 
-  private func reloadSystemSurfaces() {
+  private func reloadSystemSurfaces(
+    snapshot newSnapshot: QuotaSnapshot? = nil,
+    localUsageSummary newLocalUsageSummary: CodexLocalUsageSummary? = nil,
+    force: Bool = false
+  ) {
+    var shouldReload = force
+
+    if let newSnapshot, widgetRelevantSnapshotChanged(from: lastWidgetSnapshot, to: newSnapshot) {
+      lastWidgetSnapshot = newSnapshot
+      shouldReload = true
+    }
+
+    if let newLocalUsageSummary, lastWidgetLocalUsageSummary != newLocalUsageSummary {
+      lastWidgetLocalUsageSummary = newLocalUsageSummary
+      shouldReload = true
+    }
+
+    guard shouldReload else {
+      return
+    }
+
+    scheduleWidgetReload()
+  }
+
+  private func scheduleWidgetReload() {
     #if canImport(WidgetKit)
-    WidgetCenter.shared.reloadAllTimelines()
+    pendingWidgetReloadTask?.cancel()
+    pendingWidgetReloadTask = Task { [widgetReloadDebounceNanoseconds] in
+      try? await Task.sleep(nanoseconds: widgetReloadDebounceNanoseconds)
+      guard !Task.isCancelled else {
+        return
+      }
+
+      await MainActor.run {
+        WidgetCenter.shared.reloadAllTimelines()
+      }
+    }
     #endif
   }
 
@@ -369,7 +420,7 @@ final class QuotaViewModel: ObservableObject {
     accountInfoStatusText = "去登录"
     statusText = "去登录"
     saveLoggedOutSnapshot(placeholder)
-    reloadSystemSurfaces()
+    reloadSystemSurfaces(snapshot: placeholder, force: true)
   }
 
   private func applyFallbackAccountInfo(from snapshot: QuotaSnapshot, reason: String) {
@@ -391,13 +442,56 @@ final class QuotaViewModel: ObservableObject {
     updated.planType = info.planType ?? updated.planType
     updated.subscriptionPlan = info.subscriptionPlan
     snapshot = updated
+    reloadSystemSurfaces(snapshot: updated)
 
     let provider = provider
     Task.detached(priority: .utility) {
       try? provider.cache.save(updated)
     }
+  }
 
-    reloadSystemSurfaces()
+  private func shouldRefreshLocalUsage(force: Bool) -> Bool {
+    if force {
+      return true
+    }
+
+    guard let lastLocalUsageRefreshAt else {
+      return true
+    }
+
+    return Date().timeIntervalSince(lastLocalUsageRefreshAt) >= minimumLocalUsageRefreshInterval
+  }
+
+  private func snapshotPreservingAccountFields(_ refreshed: QuotaSnapshot) -> QuotaSnapshot {
+    var updated = refreshed
+    updated.planType = updated.planType ?? accountInfo?.planType ?? snapshot.planType
+    updated.subscriptionPlan = updated.subscriptionPlan ?? accountInfo?.subscriptionPlan ?? snapshot.subscriptionPlan
+    return updated
+  }
+
+  private func persistSnapshotIfAccountFieldsWerePreserved(
+    _ updated: QuotaSnapshot,
+    original: QuotaSnapshot
+  ) {
+    guard
+      updated.planType != original.planType || updated.subscriptionPlan != original.subscriptionPlan
+    else {
+      return
+    }
+
+    try? provider.cache.save(updated)
+  }
+
+  private func widgetRelevantSnapshotChanged(from oldSnapshot: QuotaSnapshot?, to newSnapshot: QuotaSnapshot) -> Bool {
+    guard let oldSnapshot else {
+      return true
+    }
+
+    return oldSnapshot.fiveHour != newSnapshot.fiveHour
+      || oldSnapshot.weekly != newSnapshot.weekly
+      || oldSnapshot.planType != newSnapshot.planType
+      || oldSnapshot.subscriptionPlan != newSnapshot.subscriptionPlan
+      || oldSnapshot.isPlaceholder != newSnapshot.isPlaceholder
   }
 
   private func saveLoggedOutSnapshot(_ placeholder: QuotaSnapshot) {

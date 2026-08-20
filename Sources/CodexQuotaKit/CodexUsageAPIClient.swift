@@ -191,6 +191,7 @@ public struct CodexUsageAPIClient: Sendable {
         }
 
         return matchesWindowLength(seconds: seconds, kind: kind)
+          && isMainModelLimit(candidate)
       }
       .sorted { left, right in
         let leftDistance = distanceFromExpectedWindow(left.dictionary, kind: kind)
@@ -212,6 +213,14 @@ public struct CodexUsageAPIClient: Sendable {
       kind: kind,
       limitName: selected.limitName
     )
+  }
+
+  private static func isMainModelLimit(_ candidate: WindowCandidate) -> Bool {
+    guard let limitName = candidate.limitName else {
+      return true
+    }
+
+    return !limitName.localizedCaseInsensitiveContains("spark")
   }
 
   private static func matchesWindowLength(seconds: Int, kind: RateLimitWindow.Kind) -> Bool {

@@ -44,7 +44,7 @@ struct CodexQuotaTimelineProvider: AppIntentTimelineProvider {
       localUsageSummary: cachedSummary(),
       configuration: configuration
     )
-    return Timeline(entries: [entry], policy: .after(now.addingTimeInterval(5 * 60)))
+    return Timeline(entries: [entry], policy: .after(now.addingTimeInterval(15 * 60)))
   }
 
   private func cachedSnapshot() -> QuotaSnapshot {

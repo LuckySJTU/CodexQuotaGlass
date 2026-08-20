@@ -15,22 +15,13 @@ struct CodexQuotaGlassApp: App {
   var body: some Scene {
     MenuBarExtra {
       MenuBarPanel(model: model)
-        .task {
-          model.startAutoRefresh()
-        }
     } label: {
       MenuBarStatusLabel(snapshot: model.snapshot)
-        .task {
-          model.startAutoRefresh()
-        }
     }
     .menuBarExtraStyle(.window)
 
     Window("Codex Quota", id: "dashboard") {
       DashboardView(model: model)
-        .task {
-          model.startAutoRefresh()
-        }
     }
   }
 }
