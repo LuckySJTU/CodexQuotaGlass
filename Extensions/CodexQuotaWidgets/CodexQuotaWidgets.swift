@@ -1060,7 +1060,7 @@ private struct WidgetTokenMediumHeroBlock: View {
           .lineLimit(1)
 
         HStack(alignment: .firstTextBaseline, spacing: 5) {
-          Text(QuotaFormatting.tokenCount(summary.metrics.totalTokens))
+          Text(QuotaFormatting.tokenCount(summary.metrics.totalTokens, keepsTrailingDecimal: true))
             .font(.system(size: 38, weight: .semibold, design: .rounded).monospacedDigit())
             .lineLimit(1)
             .minimumScaleFactor(0.56)
@@ -1080,7 +1080,7 @@ private struct WidgetTokenMediumHeroBlock: View {
           .foregroundStyle(.secondary)
           .lineLimit(1)
 
-        Text(QuotaFormatting.tokenBreakdown(summary.metrics))
+        Text(QuotaFormatting.tokenBreakdown(summary.metrics, keepsTrailingDecimal: true))
           .font(.caption2.monospacedDigit())
           .foregroundStyle(.secondary)
           .lineLimit(3)
@@ -1100,7 +1100,7 @@ private struct WidgetTokenHeroBlock: View {
     VStack(alignment: .leading, spacing: 5) {
       Spacer(minLength: 0)
 
-      Text(QuotaFormatting.tokenCount(summary.metrics.totalTokens))
+      Text(QuotaFormatting.tokenCount(summary.metrics.totalTokens, keepsTrailingDecimal: true))
         .font(.system(size: 92, weight: .semibold, design: .rounded).monospacedDigit())
         .lineLimit(1)
         .minimumScaleFactor(0.22)
@@ -1140,7 +1140,7 @@ private struct WidgetTokenMiniBreakdown: View {
       Text(title)
         .lineLimit(1)
 
-      Text(QuotaFormatting.tokenCount(value))
+      Text(QuotaFormatting.tokenCount(value, keepsTrailingDecimal: true))
         .lineLimit(1)
         .minimumScaleFactor(0.72)
     }
@@ -1159,7 +1159,7 @@ private struct WidgetTokenPeriodRow: View {
           .foregroundStyle(.secondary)
           .lineLimit(1)
 
-        Text(QuotaFormatting.tokenBreakdown(summary.metrics))
+        Text(QuotaFormatting.tokenBreakdown(summary.metrics, keepsTrailingDecimal: true))
           .font(.caption2.monospacedDigit())
           .foregroundStyle(.secondary)
           .lineLimit(1)
@@ -1169,7 +1169,7 @@ private struct WidgetTokenPeriodRow: View {
       Spacer(minLength: 6)
 
       VStack(alignment: .trailing, spacing: 3) {
-        Text(QuotaFormatting.tokenCount(summary.metrics.totalTokens))
+        Text(QuotaFormatting.tokenCount(summary.metrics.totalTokens, keepsTrailingDecimal: true))
           .font(.system(size: 24, weight: .semibold, design: .rounded).monospacedDigit())
           .lineLimit(1)
           .minimumScaleFactor(0.58)
@@ -1213,7 +1213,7 @@ private struct WidgetTokenLargeListRow: View {
           .font(.callout.weight(.semibold))
           .lineLimit(1)
 
-        Text(QuotaFormatting.tokenBreakdown(summary.metrics))
+        Text(QuotaFormatting.tokenBreakdown(summary.metrics, keepsTrailingDecimal: true))
           .font(.caption2.monospacedDigit())
           .foregroundStyle(.secondary)
           .lineLimit(1)
@@ -1223,7 +1223,7 @@ private struct WidgetTokenLargeListRow: View {
       Spacer(minLength: 8)
 
       VStack(alignment: .trailing, spacing: 4) {
-        Text(QuotaFormatting.tokenCount(summary.metrics.totalTokens))
+        Text(QuotaFormatting.tokenCount(summary.metrics.totalTokens, keepsTrailingDecimal: true))
           .font(.system(size: 28, weight: .semibold, design: .rounded).monospacedDigit())
           .lineLimit(1)
           .minimumScaleFactor(0.56)
@@ -1265,7 +1265,7 @@ private struct WidgetTokenPeriodBlock: View {
       }
 
       HStack(alignment: .firstTextBaseline, spacing: 5) {
-        Text(QuotaFormatting.tokenCount(totalTokens))
+        Text(QuotaFormatting.tokenCount(totalTokens, keepsTrailingDecimal: true))
           .font(totalFont)
           .lineLimit(1)
           .minimumScaleFactor(0.55)
@@ -1279,7 +1279,7 @@ private struct WidgetTokenPeriodBlock: View {
       }
 
       if layout != .compact {
-        Text(QuotaFormatting.tokenBreakdown(summary.metrics))
+        Text(QuotaFormatting.tokenBreakdown(summary.metrics, keepsTrailingDecimal: true))
           .font(.caption2.monospacedDigit())
           .foregroundStyle(.secondary)
           .lineLimit(layout == .tile ? 1 : 2)

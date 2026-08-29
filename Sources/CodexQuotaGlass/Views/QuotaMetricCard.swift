@@ -304,7 +304,7 @@ struct LocalUsageSummaryCard: View {
 
   private var emptyState: some View {
     VStack(alignment: .leading, spacing: 4) {
-      Text("未找到 token_count 记录")
+      Text("未找到本地 token 记录")
         .font(compact ? .caption : .callout)
         .foregroundStyle(.secondary)
 
@@ -324,7 +324,7 @@ struct LocalUsageSummaryCard: View {
 
   private var footer: some View {
     HStack(spacing: 8) {
-      Text("扫描 \(summary.scannedFileCount) 个 session 文件")
+      Text("扫描 \(summary.scannedFileCount) 个本地来源")
       Text("·")
       Text("读取 \(summary.parsedFileCount)")
       Text("·")

@@ -13,7 +13,10 @@ let package = Package(
   ],
   targets: [
     .target(
-      name: "CodexQuotaKit"
+      name: "CodexQuotaKit",
+      linkerSettings: [
+        .linkedLibrary("sqlite3")
+      ]
     ),
     .executableTarget(
       name: "CodexQuotaGlass",

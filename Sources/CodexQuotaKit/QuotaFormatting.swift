@@ -40,28 +40,32 @@ public enum QuotaFormatting {
     "5h \(percent(snapshot.fiveHour.remainingPercent)) / 周 \(percent(snapshot.weekly.remainingPercent))"
   }
 
-  public static func tokenCount(_ value: Int) -> String {
+  public static func tokenCount(_ value: Int, keepsTrailingDecimal: Bool = false) -> String {
     let absoluteValue = abs(value)
     let sign = value < 0 ? "-" : ""
 
+    if absoluteValue >= 1_000_000_000 {
+      return "\(sign)\(oneDecimal(Double(absoluteValue) / 1_000_000_000, keepsTrailingDecimal: keepsTrailingDecimal))B"
+    }
+
     if absoluteValue >= 1_000_000 {
-      return "\(sign)\(oneDecimal(Double(absoluteValue) / 1_000_000))M"
+      return "\(sign)\(oneDecimal(Double(absoluteValue) / 1_000_000, keepsTrailingDecimal: keepsTrailingDecimal))M"
     }
 
     if absoluteValue >= 1_000 {
-      return "\(sign)\(oneDecimal(Double(absoluteValue) / 1_000))K"
+      return "\(sign)\(oneDecimal(Double(absoluteValue) / 1_000, keepsTrailingDecimal: keepsTrailingDecimal))K"
     }
 
     return "\(value)"
   }
 
-  public static func tokenBreakdown(_ metrics: CodexTokenMetrics) -> String {
-    "In \(tokenCount(metrics.inputTokens)) · Out \(tokenCount(metrics.outputTokens)) · R \(tokenCount(metrics.reasoningOutputTokens)) · Cache \(tokenCount(metrics.cachedInputTokens))"
+  public static func tokenBreakdown(_ metrics: CodexTokenMetrics, keepsTrailingDecimal: Bool = false) -> String {
+    "In \(tokenCount(metrics.inputTokens, keepsTrailingDecimal: keepsTrailingDecimal)) · Out \(tokenCount(metrics.outputTokens, keepsTrailingDecimal: keepsTrailingDecimal)) · R \(tokenCount(metrics.reasoningOutputTokens, keepsTrailingDecimal: keepsTrailingDecimal)) · Cache \(tokenCount(metrics.cachedInputTokens, keepsTrailingDecimal: keepsTrailingDecimal))"
   }
 
-  private static func oneDecimal(_ value: Double) -> String {
+  private static func oneDecimal(_ value: Double, keepsTrailingDecimal: Bool) -> String {
     let rounded = (value * 10).rounded() / 10
-    if rounded.rounded() == rounded {
+    if !keepsTrailingDecimal && rounded.rounded() == rounded {
       return "\(Int(rounded))"
     }
 

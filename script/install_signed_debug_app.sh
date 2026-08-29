@@ -12,6 +12,7 @@ BUILT_APP="$DERIVED_DATA/Build/Products/$CONFIGURATION/$APP_NAME.app"
 INSTALL_APP="/Applications/$APP_NAME.app"
 LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 WIDGET_APPEX="Contents/PlugIns/CodexQuotaWidgets.appex"
+WIDGET_BUNDLE_ID="com.local.CodexQuotaGlass.CodexQuotaWidgets"
 
 export DEVELOPER_DIR
 
@@ -25,12 +26,30 @@ xcodebuild \
 pkill -x "$APP_NAME" >/dev/null 2>&1 || true
 pkill -x "CodexQuotaWidgets" >/dev/null 2>&1 || true
 
+while IFS= read -r registered_widget; do
+  [[ -n "$registered_widget" ]] || continue
+  pluginkit -r "$registered_widget" >/dev/null 2>&1 || true
+done < <(
+  pluginkit -m -D -vvv 2>/dev/null \
+    | awk -v bundle_id="$WIDGET_BUNDLE_ID" '
+      index($0, bundle_id "(") { matched = 1; next }
+      matched && /Path = / {
+        sub(/^[[:space:]]*Path = /, "")
+        print
+        matched = 0
+      }
+    '
+)
+
 rm -rf "$INSTALL_APP"
 ditto "$BUILT_APP" "$INSTALL_APP"
 
-pluginkit -r "$BUILT_APP/$WIDGET_APPEX" >/dev/null 2>&1 || true
 "$LSREGISTER" -f -R -trusted "$INSTALL_APP"
 pluginkit -a "$INSTALL_APP/$WIDGET_APPEX"
+
+pkill -x "CodexQuotaWidgets" >/dev/null 2>&1 || true
+pkill -x "WidgetConfigurationExtension" >/dev/null 2>&1 || true
+pkill -x "ThemeWidgetControlViewService" >/dev/null 2>&1 || true
 
 /usr/bin/open -n "$INSTALL_APP"
 

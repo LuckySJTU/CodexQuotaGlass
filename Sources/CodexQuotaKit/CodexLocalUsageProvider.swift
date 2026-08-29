@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 
 public enum CodexUsagePeriod: String, CaseIterable, Codable, Identifiable, Sendable {
   case today
@@ -146,6 +147,7 @@ public final class CodexLocalUsageProvider: @unchecked Sendable {
   private let codexDirectory: URL
   private let fileManager: FileManager
   private let isoFormatter: ISO8601DateFormatter
+  private let stateLedgerCache = CodexStateUsageLedgerCache()
   private var sessionCache: [String: CachedSessionUsage] = [:]
 
   public init(
@@ -219,11 +221,30 @@ public final class CodexLocalUsageProvider: @unchecked Sendable {
       }
     }
 
+    let stateUsage = stateUsageEvents(
+      now: now,
+      detailedTokenTotalsBySessionID: sessionsByID.mapValues(\.sortScore)
+    )
+    for event in stateUsage.events {
+      guard event.timestamp < windows.tomorrowStart else {
+        continue
+      }
+
+      parsedEventCount += 1
+      if latestEventAt == nil || event.timestamp > latestEventAt! {
+        latestEventAt = event.timestamp
+      }
+
+      for period in CodexUsagePeriod.allCases where windows.contains(event.timestamp, in: period) {
+        summaries[period]?.add(event)
+      }
+    }
+
     return CodexLocalUsageSummary(
       periods: CodexUsagePeriod.allCases.map { summaries[$0]?.frozen() ?? CodexUsagePeriodSummary(period: $0) },
       codexDirectory: codexDirectory.path,
-      scannedFileCount: files.count,
-      parsedFileCount: parsedFileCount,
+      scannedFileCount: files.count + stateUsage.scannedDatabaseCount,
+      parsedFileCount: parsedFileCount + stateUsage.parsedDatabaseCount,
       cacheHitFileCount: cacheHitFileCount,
       parsedEventCount: parsedEventCount,
       latestEventAt: latestEventAt,
@@ -384,6 +405,164 @@ public final class CodexLocalUsageProvider: @unchecked Sendable {
     }
   }
 
+  private func stateUsageEvents(
+    now: Date,
+    detailedTokenTotalsBySessionID: [String: Int]
+  ) -> CodexStateUsageScanResult {
+    let databaseURLs = stateDatabaseURLs()
+    guard !databaseURLs.isEmpty else {
+      return CodexStateUsageScanResult()
+    }
+
+    var rowsByID: [String: CodexStateThreadUsage] = [:]
+    var parsedDatabaseCount = 0
+
+    for databaseURL in databaseURLs {
+      guard let rows = try? stateThreadRows(in: databaseURL) else {
+        continue
+      }
+
+      parsedDatabaseCount += 1
+      for row in rows {
+        if let existing = rowsByID[row.id] {
+          if existing.updatedAt > row.updatedAt {
+            continue
+          }
+          if existing.updatedAt == row.updatedAt && existing.tokensUsed >= row.tokensUsed {
+            continue
+          }
+        }
+
+        rowsByID[row.id] = row
+      }
+    }
+
+    var ledger = stateLedgerCache.load()
+    var nextSnapshots: [String: CodexStateThreadSnapshot] = [:]
+    var events: [CodexUsageEvent] = []
+
+    for row in rowsByID.values {
+      let detailedTokens = detailedTokenTotalsBySessionID[row.id] ?? 0
+      let previous = ledger.threads[row.id]
+
+      if let previous {
+        let stateDelta = row.tokensUsed - previous.tokensUsed
+        let detailedDelta = max(0, detailedTokens - previous.detailedTokens)
+        let missingDelta = max(0, stateDelta - detailedDelta)
+
+        if missingDelta > 0 {
+          events.append(
+            CodexUsageEvent(
+              timestamp: max(row.updatedAt, previous.observedAt),
+              sessionID: row.id,
+              metrics: CodexTokenMetrics(totalTokens: missingDelta)
+            )
+          )
+        }
+      } else if row.isSubagent {
+        let unparsedTokens = max(0, row.tokensUsed - detailedTokens)
+        if unparsedTokens > 0 {
+          events.append(
+            CodexUsageEvent(
+              timestamp: row.updatedAt,
+              sessionID: row.id,
+              metrics: CodexTokenMetrics(totalTokens: unparsedTokens)
+            )
+          )
+        }
+      }
+
+      nextSnapshots[row.id] = CodexStateThreadSnapshot(
+        tokensUsed: row.tokensUsed,
+        detailedTokens: detailedTokens,
+        observedAt: now
+      )
+    }
+
+    ledger.threads = nextSnapshots
+    try? stateLedgerCache.save(ledger)
+
+    return CodexStateUsageScanResult(
+      events: events,
+      scannedDatabaseCount: databaseURLs.count,
+      parsedDatabaseCount: parsedDatabaseCount
+    )
+  }
+
+  private func stateDatabaseURLs() -> [URL] {
+    [
+      codexDirectory.appendingPathComponent("state_5.sqlite", isDirectory: false),
+      codexDirectory
+        .appendingPathComponent("sqlite", isDirectory: true)
+        .appendingPathComponent("state_5.sqlite", isDirectory: false),
+    ]
+    .filter { fileManager.fileExists(atPath: $0.path) }
+    .uniqued()
+  }
+
+  private func stateThreadRows(in databaseURL: URL) throws -> [CodexStateThreadUsage] {
+    var database: OpaquePointer?
+    let openResult = sqlite3_open_v2(
+      databaseURL.path,
+      &database,
+      SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX,
+      nil
+    )
+    guard openResult == SQLITE_OK, let database else {
+      sqlite3_close(database)
+      throw CodexStateUsageError.openFailed
+    }
+    defer {
+      sqlite3_close(database)
+    }
+
+    let query = """
+      SELECT id,
+             COALESCE(NULLIF(updated_at_ms, 0), updated_at * 1000),
+             tokens_used,
+             source,
+             COALESCE(thread_source, '')
+      FROM threads
+      WHERE tokens_used > 0
+      """
+    var statement: OpaquePointer?
+    guard sqlite3_prepare_v2(database, query, -1, &statement, nil) == SQLITE_OK, let statement else {
+      sqlite3_finalize(statement)
+      throw CodexStateUsageError.queryFailed
+    }
+    defer {
+      sqlite3_finalize(statement)
+    }
+
+    var rows: [CodexStateThreadUsage] = []
+    while sqlite3_step(statement) == SQLITE_ROW {
+      let id = columnString(statement, 0)
+      guard !id.isEmpty else {
+        continue
+      }
+
+      rows.append(
+        CodexStateThreadUsage(
+          id: id,
+          updatedAt: Date(timeIntervalSince1970: TimeInterval(sqlite3_column_int64(statement, 1)) / 1000),
+          tokensUsed: Int(sqlite3_column_int64(statement, 2)),
+          source: columnString(statement, 3),
+          threadSource: columnString(statement, 4)
+        )
+      )
+    }
+
+    return rows
+  }
+
+  private func columnString(_ statement: OpaquePointer, _ index: Int32) -> String {
+    guard let text = sqlite3_column_text(statement, index) else {
+      return ""
+    }
+
+    return String(cString: text)
+  }
+
   private func codexLogFile(for url: URL) -> CodexLogFile? {
     guard
       let resourceValues = try? url.resourceValues(forKeys: [
@@ -470,6 +649,95 @@ private struct CodexSessionUsage {
 private struct CachedSessionUsage {
   var signature: CodexLogFileSignature
   var session: CodexSessionUsage
+}
+
+private struct CodexStateUsageScanResult {
+  var events: [CodexUsageEvent] = []
+  var scannedDatabaseCount = 0
+  var parsedDatabaseCount = 0
+}
+
+private struct CodexStateThreadUsage {
+  var id: String
+  var updatedAt: Date
+  var tokensUsed: Int
+  var source: String
+  var threadSource: String
+
+  var isSubagent: Bool {
+    threadSource == "subagent" || source.contains("\"subagent\"")
+  }
+}
+
+private enum CodexStateUsageError: Error {
+  case openFailed
+  case queryFailed
+}
+
+private struct CodexStateThreadSnapshot: Codable, Equatable {
+  var tokensUsed: Int
+  var detailedTokens: Int
+  var observedAt: Date
+}
+
+private struct CodexStateUsageLedger: Codable, Equatable {
+  var threads: [String: CodexStateThreadSnapshot] = [:]
+}
+
+private struct CodexStateUsageLedgerCache {
+  static let fileName = "state-usage-ledger.json"
+
+  private var fileURLs: [URL] {
+    QuotaSnapshotCache.defaultFileURLs(fileName: Self.fileName)
+  }
+
+  func load() -> CodexStateUsageLedger {
+    let decoder = JSONDecoder()
+    decoder.dateDecodingStrategy = .iso8601
+
+    return fileURLs
+      .compactMap { fileURL -> (ledger: CodexStateUsageLedger, modifiedAt: Date)? in
+        guard
+          let data = try? Data(contentsOf: fileURL),
+          let ledger = try? decoder.decode(CodexStateUsageLedger.self, from: data)
+        else {
+          return nil
+        }
+
+        let modifiedAt = (try? FileManager.default.attributesOfItem(atPath: fileURL.path)[.modificationDate] as? Date)
+          ?? .distantPast
+        return (ledger, modifiedAt)
+      }
+      .max { left, right in left.modifiedAt < right.modifiedAt }?
+      .ledger ?? CodexStateUsageLedger()
+  }
+
+  func save(_ ledger: CodexStateUsageLedger) throws {
+    let encoder = JSONEncoder()
+    encoder.dateEncodingStrategy = .iso8601
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    let data = try encoder.encode(ledger)
+
+    var firstError: Error?
+    var didWrite = false
+
+    for fileURL in fileURLs {
+      do {
+        try FileManager.default.createDirectory(
+          at: fileURL.deletingLastPathComponent(),
+          withIntermediateDirectories: true
+        )
+        try data.write(to: fileURL, options: [.atomic])
+        didWrite = true
+      } catch {
+        firstError = firstError ?? error
+      }
+    }
+
+    if !didWrite, let firstError {
+      throw firstError
+    }
+  }
 }
 
 private struct MutablePeriodSummary {
