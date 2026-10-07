@@ -21,6 +21,13 @@ let package = Package(
     .executableTarget(
       name: "CodexQuotaGlass",
       dependencies: ["CodexQuotaKit"]
+    ),
+    .testTarget(
+      name: "CodexQuotaKitTests",
+      dependencies: ["CodexQuotaKit"],
+      linkerSettings: [
+        .linkedLibrary("sqlite3")
+      ]
     )
   ]
 )

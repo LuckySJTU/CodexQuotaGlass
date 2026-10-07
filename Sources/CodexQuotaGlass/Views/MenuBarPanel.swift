@@ -32,8 +32,10 @@ struct MenuBarPanel: View {
           }
         } label: {
           Image(systemName: model.isAuthenticating ? "clock.badge" : "safari")
+            .frame(width: 18, height: 18)
         }
-        .buttonStyle(.borderless)
+        .quotaGlassButton()
+        .controlSize(.small)
         .disabled(model.isAuthenticating)
         .help("网页登录")
 
@@ -43,8 +45,10 @@ struct MenuBarPanel: View {
           }
         } label: {
           Image(systemName: "arrow.clockwise")
+            .frame(width: 18, height: 18)
         }
-        .buttonStyle(.borderless)
+        .quotaGlassButton()
+        .controlSize(.small)
         .disabled(model.isRefreshing)
         .help("刷新")
       }
@@ -88,11 +92,11 @@ struct MenuBarPanel: View {
           } label: {
             Label(model.isAuthenticating ? "登录中" : "去登录", systemImage: "safari")
           }
+          .quotaGlassButton(prominent: true)
           .disabled(model.isAuthenticating)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
-        .quotaGlass(cornerRadius: 16)
       }
 
       LocalUsageSummaryCard(
@@ -119,8 +123,10 @@ struct MenuBarPanel: View {
         }
       }
       .controlSize(.small)
+      .quotaGlassButton()
     }
     .padding(16)
     .frame(width: 340)
+    .quotaGlassGroup()
   }
 }

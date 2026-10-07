@@ -29,6 +29,7 @@ public struct CodexAccountInfo: Codable, Equatable, Sendable {
   public var isActiveSubscriptionGratis: Bool?
   public var accountUserRole: String?
   public var workspaceType: String?
+  public var features: [String]?
   public var capturedAt: Date
   public var source: String
 
@@ -41,6 +42,7 @@ public struct CodexAccountInfo: Codable, Equatable, Sendable {
     isActiveSubscriptionGratis: Bool? = nil,
     accountUserRole: String? = nil,
     workspaceType: String? = nil,
+    features: [String]? = nil,
     capturedAt: Date = Date(),
     source: String
   ) {
@@ -52,6 +54,7 @@ public struct CodexAccountInfo: Codable, Equatable, Sendable {
     self.isActiveSubscriptionGratis = isActiveSubscriptionGratis
     self.accountUserRole = accountUserRole
     self.workspaceType = workspaceType
+    self.features = features
     self.capturedAt = capturedAt
     self.source = source
   }
@@ -78,7 +81,8 @@ public struct CodexAccountInfo: Codable, Equatable, Sendable {
       subscriptionPlan: subscriptionPlan,
       workspaceType: workspaceType,
       hasActiveSubscription: hasActiveSubscription,
-      isActiveSubscriptionGratis: isActiveSubscriptionGratis
+      isActiveSubscriptionGratis: isActiveSubscriptionGratis,
+      features: features
     )
   }
 
@@ -113,14 +117,16 @@ public struct CodexAccountInfo: Codable, Equatable, Sendable {
     subscriptionPlan: String?,
     workspaceType: String?,
     hasActiveSubscription: Bool?,
-    isActiveSubscriptionGratis: Bool? = nil
+    isActiveSubscriptionGratis: Bool? = nil,
+    features: [String]? = nil
   ) -> String {
     subscriptionKind(
       planType: planType,
       subscriptionPlan: subscriptionPlan,
       workspaceType: workspaceType,
       hasActiveSubscription: hasActiveSubscription,
-      isActiveSubscriptionGratis: isActiveSubscriptionGratis
+      isActiveSubscriptionGratis: isActiveSubscriptionGratis,
+      features: features
     ).displayName
   }
 
@@ -129,17 +135,51 @@ public struct CodexAccountInfo: Codable, Equatable, Sendable {
     subscriptionPlan: String?,
     workspaceType: String?,
     hasActiveSubscription: Bool?,
-    isActiveSubscriptionGratis: Bool? = nil
+    isActiveSubscriptionGratis: Bool? = nil,
+    features: [String]? = nil
   ) -> CodexSubscriptionKind {
     let values = [subscriptionPlan, planType, workspaceType]
       .compactMap { $0 }
       .map(normalizedPlanToken)
+    let featureValues = (features ?? []).map(normalizedPlanToken)
 
-    if values.contains(where: { $0.contains("prolite") || $0.contains("pro5x") }) {
+    if values.contains(where: { $0.contains("enterprise") }) {
+      return .enterprise
+    }
+
+    if values.contains(where: { $0.contains("edu") || $0.contains("student") }) {
+      return .edu
+    }
+
+    if values.contains(where: { $0.contains("business") || $0.contains("team") }) {
+      return .business
+    }
+
+    if values.contains(where: {
+      $0.contains("pro500")
+        || $0.contains("pro50x")
+        || $0.contains("proultra")
+        || $0 == "ultra"
+        || $0 == "gptultra"
+    }) || featureValues.contains(where: {
+      $0.contains("ultrafast") || $0.contains("astraultra")
+    }) {
+      return .pro50x
+    }
+
+    if values.contains(where: {
+      $0.contains("prolite") || $0.contains("pro5x") || $0.contains("pro100")
+    }) {
       return .pro5x
     }
 
-    if values.contains(where: { $0.contains("pro20x") || $0.contains("promax") }) {
+    if values.contains(where: {
+      $0.contains("pro20x")
+        || $0.contains("promax")
+        || $0.contains("pro200")
+        || $0 == "max"
+        || $0 == "gptmax"
+    }) {
       return .pro20x
     }
 
@@ -153,18 +193,6 @@ public struct CodexAccountInfo: Codable, Equatable, Sendable {
 
     if values.contains(where: { $0 == "go" || $0.contains("chatgptgo") }) {
       return .go
-    }
-
-    if values.contains(where: { $0.contains("business") || $0.contains("team") }) {
-      return .business
-    }
-
-    if values.contains(where: { $0.contains("enterprise") }) {
-      return .enterprise
-    }
-
-    if values.contains(where: { $0.contains("edu") || $0.contains("student") }) {
-      return .edu
     }
 
     if values.contains(where: { $0.contains("free") }) {
@@ -193,6 +221,7 @@ public enum CodexSubscriptionKind: String, Codable, Sendable {
   case plus
   case pro5x
   case pro20x
+  case pro50x
   case business
   case enterprise
   case edu
@@ -209,7 +238,9 @@ public enum CodexSubscriptionKind: String, Codable, Sendable {
     case .pro5x:
       "GPT Pro"
     case .pro20x:
-      "GPT ProMax"
+      "GPT Max"
+    case .pro50x:
+      "GPT Ultra"
     case .business:
       "GPT团伙"
     case .enterprise:
@@ -218,6 +249,19 @@ public enum CodexSubscriptionKind: String, Codable, Sendable {
       "教育优惠"
     case .unknown:
       "未知订阅"
+    }
+  }
+
+  public var canonicalPlanToken: String? {
+    switch self {
+    case .pro5x:
+      "pro5x"
+    case .pro20x:
+      "pro20x"
+    case .pro50x:
+      "pro50x"
+    default:
+      nil
     }
   }
 }
@@ -321,6 +365,7 @@ public struct CodexAccountAPIClient: Sendable {
       isActiveSubscriptionGratis: boolValue(entitlement?["is_active_subscription_gratis"]),
       accountUserRole: stringValue(account?["account_user_role"]),
       workspaceType: stringValue(account?["workspace_type"]),
+      features: accountEntry["features"] as? [String],
       capturedAt: Date(),
       source: endpoint.absoluteString
     )

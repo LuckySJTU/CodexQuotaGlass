@@ -147,15 +147,28 @@ public final class CodexLocalUsageProvider: @unchecked Sendable {
   private let codexDirectory: URL
   private let fileManager: FileManager
   private let isoFormatter: ISO8601DateFormatter
-  private let stateLedgerCache = CodexStateUsageLedgerCache()
+  private let stateLedgerCache: CodexStateUsageLedgerCache
   private var sessionCache: [String: CachedSessionUsage] = [:]
 
-  public init(
+  public convenience init(
     codexDirectory: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex"),
     fileManager: FileManager = .default
   ) {
+    self.init(
+      codexDirectory: codexDirectory,
+      fileManager: fileManager,
+      stateLedgerFileURL: nil
+    )
+  }
+
+  init(
+    codexDirectory: URL,
+    fileManager: FileManager = .default,
+    stateLedgerFileURL: URL?
+  ) {
     self.codexDirectory = codexDirectory
     self.fileManager = fileManager
+    stateLedgerCache = CodexStateUsageLedgerCache(fileURL: stateLedgerFileURL)
     isoFormatter = ISO8601DateFormatter()
     isoFormatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
   }
@@ -438,49 +451,74 @@ public final class CodexLocalUsageProvider: @unchecked Sendable {
     }
 
     var ledger = stateLedgerCache.load()
-    var nextSnapshots: [String: CodexStateThreadSnapshot] = [:]
-    var events: [CodexUsageEvent] = []
+    let isLegacyLedger = ledger.schemaVersion < CodexStateUsageLedger.currentSchemaVersion
 
     for row in rowsByID.values {
       let detailedTokens = detailedTokenTotalsBySessionID[row.id] ?? 0
-      let previous = ledger.threads[row.id]
-
-      if let previous {
-        let stateDelta = row.tokensUsed - previous.tokensUsed
-        let detailedDelta = max(0, detailedTokens - previous.detailedTokens)
-        let missingDelta = max(0, stateDelta - detailedDelta)
-
-        if missingDelta > 0 {
-          events.append(
-            CodexUsageEvent(
-              timestamp: max(row.updatedAt, previous.observedAt),
-              sessionID: row.id,
-              metrics: CodexTokenMetrics(totalTokens: missingDelta)
-            )
+      if var snapshot = ledger.threads[row.id] {
+        if isLegacyLedger, row.isSubagent, snapshot.supplementalEvents.isEmpty {
+          snapshot.appendSupplementalTokens(
+            max(0, row.tokensUsed - detailedTokens),
+            at: row.updatedAt
+          )
+        } else {
+          snapshot.reconcile(
+            stateTokens: row.tokensUsed,
+            detailedTokens: detailedTokens,
+            stateUpdatedAt: row.updatedAt
           )
         }
-      } else if row.isSubagent {
-        let unparsedTokens = max(0, row.tokensUsed - detailedTokens)
-        if unparsedTokens > 0 {
-          events.append(
-            CodexUsageEvent(
-              timestamp: row.updatedAt,
-              sessionID: row.id,
-              metrics: CodexTokenMetrics(totalTokens: unparsedTokens)
-            )
-          )
-        }
+
+        snapshot.tokensUsed = max(snapshot.tokensUsed, row.tokensUsed)
+        snapshot.detailedTokens = max(snapshot.detailedTokens, detailedTokens)
+        snapshot.observedAt = now
+        snapshot.isSubagent = snapshot.isSubagent || row.isSubagent
+        ledger.threads[row.id] = snapshot
+      } else {
+        let supplementalTokens = row.isSubagent ? max(0, row.tokensUsed - detailedTokens) : 0
+        ledger.threads[row.id] = CodexStateThreadSnapshot(
+          tokensUsed: row.tokensUsed,
+          detailedTokens: detailedTokens,
+          observedAt: now,
+          isSubagent: row.isSubagent,
+          supplementalEvents: supplementalTokens > 0
+            ? [CodexStateSupplementalEvent(timestamp: row.updatedAt, tokens: supplementalTokens)]
+            : []
+        )
       }
-
-      nextSnapshots[row.id] = CodexStateThreadSnapshot(
-        tokensUsed: row.tokensUsed,
-        detailedTokens: detailedTokens,
-        observedAt: now
-      )
     }
 
-    ledger.threads = nextSnapshots
+    // Keep snapshots after Codex removes rows from SQLite. Detailed logs may still
+    // arrive later, in which case they replace the persisted total-only fallback.
+    for id in ledger.threads.keys where rowsByID[id] == nil {
+      guard
+        let detailedTokens = detailedTokenTotalsBySessionID[id],
+        var snapshot = ledger.threads[id]
+      else {
+        continue
+      }
+
+      snapshot.reconcileDetailedTokens(detailedTokens)
+      snapshot.detailedTokens = max(snapshot.detailedTokens, detailedTokens)
+      ledger.threads[id] = snapshot
+    }
+
+    ledger.schemaVersion = CodexStateUsageLedger.currentSchemaVersion
     try? stateLedgerCache.save(ledger)
+
+    let events = ledger.threads.flatMap { id, snapshot in
+      snapshot.supplementalEvents.compactMap { event -> CodexUsageEvent? in
+        guard event.tokens > 0 else {
+          return nil
+        }
+
+        return CodexUsageEvent(
+          timestamp: event.timestamp,
+          sessionID: id,
+          metrics: CodexTokenMetrics(totalTokens: event.tokens)
+        )
+      }
+    }
 
     return CodexStateUsageScanResult(
       events: events,
@@ -674,21 +712,132 @@ private enum CodexStateUsageError: Error {
   case queryFailed
 }
 
+private struct CodexStateSupplementalEvent: Codable, Equatable {
+  var timestamp: Date
+  var tokens: Int
+}
+
 private struct CodexStateThreadSnapshot: Codable, Equatable {
   var tokensUsed: Int
   var detailedTokens: Int
   var observedAt: Date
+  var isSubagent: Bool
+  var supplementalEvents: [CodexStateSupplementalEvent]
+
+  private enum CodingKeys: String, CodingKey {
+    case tokensUsed
+    case detailedTokens
+    case observedAt
+    case isSubagent
+    case supplementalEvents
+  }
+
+  init(
+    tokensUsed: Int,
+    detailedTokens: Int,
+    observedAt: Date,
+    isSubagent: Bool,
+    supplementalEvents: [CodexStateSupplementalEvent]
+  ) {
+    self.tokensUsed = tokensUsed
+    self.detailedTokens = detailedTokens
+    self.observedAt = observedAt
+    self.isSubagent = isSubagent
+    self.supplementalEvents = supplementalEvents
+  }
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    tokensUsed = try container.decode(Int.self, forKey: .tokensUsed)
+    detailedTokens = try container.decode(Int.self, forKey: .detailedTokens)
+    observedAt = try container.decode(Date.self, forKey: .observedAt)
+    isSubagent = try container.decodeIfPresent(Bool.self, forKey: .isSubagent) ?? false
+    supplementalEvents = try container.decodeIfPresent(
+      [CodexStateSupplementalEvent].self,
+      forKey: .supplementalEvents
+    ) ?? []
+  }
+
+  mutating func reconcile(
+    stateTokens: Int,
+    detailedTokens: Int,
+    stateUpdatedAt: Date
+  ) {
+    let stateDelta = max(0, stateTokens - tokensUsed)
+    let detailedDelta = max(0, detailedTokens - self.detailedTokens)
+
+    if stateDelta > detailedDelta {
+      appendSupplementalTokens(stateDelta - detailedDelta, at: stateUpdatedAt)
+    } else if detailedDelta > stateDelta {
+      consumeSupplementalTokens(detailedDelta - stateDelta)
+    }
+  }
+
+  mutating func reconcileDetailedTokens(_ detailedTokens: Int) {
+    let detailedDelta = max(0, detailedTokens - self.detailedTokens)
+    consumeSupplementalTokens(detailedDelta)
+  }
+
+  mutating func appendSupplementalTokens(_ tokens: Int, at timestamp: Date) {
+    guard tokens > 0 else {
+      return
+    }
+
+    supplementalEvents.append(
+      CodexStateSupplementalEvent(timestamp: timestamp, tokens: tokens)
+    )
+  }
+
+  mutating func consumeSupplementalTokens(_ tokens: Int) {
+    var remaining = tokens
+    guard remaining > 0 else {
+      return
+    }
+
+    supplementalEvents.sort { $0.timestamp < $1.timestamp }
+    for index in supplementalEvents.indices where remaining > 0 {
+      let consumed = min(supplementalEvents[index].tokens, remaining)
+      supplementalEvents[index].tokens -= consumed
+      remaining -= consumed
+    }
+    supplementalEvents.removeAll { $0.tokens <= 0 }
+  }
 }
 
 private struct CodexStateUsageLedger: Codable, Equatable {
+  static let currentSchemaVersion = 2
+
+  var schemaVersion: Int = currentSchemaVersion
   var threads: [String: CodexStateThreadSnapshot] = [:]
+
+  private enum CodingKeys: String, CodingKey {
+    case schemaVersion
+    case threads
+  }
+
+  init() {}
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    schemaVersion = try container.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 1
+    threads = try container.decodeIfPresent(
+      [String: CodexStateThreadSnapshot].self,
+      forKey: .threads
+    ) ?? [:]
+  }
 }
 
 private struct CodexStateUsageLedgerCache {
   static let fileName = "state-usage-ledger.json"
 
-  private var fileURLs: [URL] {
-    QuotaSnapshotCache.defaultFileURLs(fileName: Self.fileName)
+  private var fileURLs: [URL]
+
+  init(fileURL: URL? = nil) {
+    if let fileURL {
+      fileURLs = [fileURL]
+    } else {
+      fileURLs = QuotaSnapshotCache.defaultFileURLs(fileName: Self.fileName)
+    }
   }
 
   func load() -> CodexStateUsageLedger {

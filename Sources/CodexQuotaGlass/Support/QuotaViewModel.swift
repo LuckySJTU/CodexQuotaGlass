@@ -72,6 +72,13 @@ final class QuotaViewModel: ObservableObject {
       saveLoggedOutSnapshot(initialSnapshot)
     }
 
+    // Reload cached widget layouts after launch, even if network refresh fails.
+    reloadSystemSurfaces(
+      snapshot: snapshot,
+      localUsageSummary: localUsageSummary,
+      force: true
+    )
+
     Task { [weak self] in
       self?.startAutoRefresh()
     }
@@ -440,7 +447,7 @@ final class QuotaViewModel: ObservableObject {
   private func applyAccountInfoToSnapshot(_ info: CodexAccountInfo) {
     var updated = snapshot
     updated.planType = info.planType ?? updated.planType
-    updated.subscriptionPlan = info.subscriptionPlan
+    updated.subscriptionPlan = info.subscriptionKind.canonicalPlanToken ?? info.subscriptionPlan
     snapshot = updated
     reloadSystemSurfaces(snapshot: updated)
 

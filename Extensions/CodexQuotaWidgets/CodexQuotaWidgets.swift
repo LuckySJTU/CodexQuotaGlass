@@ -71,6 +71,7 @@ struct CodexQuotaWidget: Widget {
     .description("Shows Codex quota or local token usage.")
     .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     .contentMarginsDisabled()
+    .containerBackgroundRemovable()
   }
 }
 
@@ -177,6 +178,7 @@ struct CodexQuotaWidgetView: View {
       Spacer(minLength: 0)
 
       Text(QuotaFormatting.percent(weekly.remainingPercent))
+        .widgetAccentable()
         .font(.system(size: 66, weight: .semibold, design: .rounded).monospacedDigit())
         .lineLimit(1)
         .minimumScaleFactor(0.48)
@@ -199,6 +201,7 @@ struct CodexQuotaWidgetView: View {
 
       HStack(alignment: .center, spacing: 12) {
         Text(QuotaFormatting.percent(weekly.remainingPercent))
+          .widgetAccentable()
           .font(.system(size: 84, weight: .semibold, design: .rounded).monospacedDigit())
           .lineLimit(1)
           .minimumScaleFactor(0.52)
@@ -248,6 +251,7 @@ struct CodexQuotaWidgetView: View {
 
       HStack(alignment: .lastTextBaseline, spacing: 12) {
         Text(QuotaFormatting.percent(weekly.remainingPercent))
+          .widgetAccentable()
           .font(.system(size: 60, weight: .semibold, design: .rounded).monospacedDigit())
           .lineLimit(1)
           .minimumScaleFactor(0.62)
@@ -477,6 +481,7 @@ private struct WidgetPrimaryQuotaBlock: View {
 
       HStack(alignment: .firstTextBaseline, spacing: 6) {
         Text(QuotaFormatting.percent(window.remainingPercent))
+          .widgetAccentable()
           .font(.system(size: percentSize, weight: .semibold, design: .rounded).monospacedDigit())
           .lineLimit(1)
           .minimumScaleFactor(0.68)
@@ -509,6 +514,7 @@ private struct WidgetSecondaryQuotaLine: View {
           .lineLimit(1)
 
         Text(QuotaFormatting.percent(window.remainingPercent))
+          .widgetAccentable()
           .font(.system(size: 18, weight: .semibold, design: .rounded).monospacedDigit())
           .lineLimit(1)
           .minimumScaleFactor(0.72)
@@ -539,6 +545,7 @@ private struct WidgetQuotaMeterCard: View {
       Spacer(minLength: 8)
 
       Text(QuotaFormatting.percent(window.remainingPercent))
+        .widgetAccentable()
         .font(.system(size: 36, weight: .semibold, design: .rounded).monospacedDigit())
         .lineLimit(1)
         .minimumScaleFactor(0.68)
@@ -601,6 +608,7 @@ private struct WidgetLargeQuotaHero: View {
 
       HStack(alignment: .lastTextBaseline, spacing: 10) {
         Text(QuotaFormatting.percent(window.remainingPercent))
+          .widgetAccentable()
           .font(.system(size: 62, weight: .semibold, design: .rounded).monospacedDigit())
           .lineLimit(1)
           .minimumScaleFactor(0.62)
@@ -666,6 +674,7 @@ private struct WidgetWeeklyQuotaBand: View {
           .lineLimit(1)
 
         Text(QuotaFormatting.percent(window.remainingPercent))
+          .widgetAccentable()
           .font(.system(size: 28, weight: .semibold, design: .rounded).monospacedDigit())
           .lineLimit(1)
           .minimumScaleFactor(0.7)
@@ -705,21 +714,26 @@ private struct WidgetQuotaTinyStat: View {
 }
 
 private struct WidgetContinuousMeter: View {
+  @Environment(\.widgetRenderingMode) private var renderingMode
+  @Environment(\.colorSchemeContrast) private var contrast
   var value: Double
   var height: CGFloat
 
   var body: some View {
     GeometryReader { proxy in
       let normalizedValue = min(1, max(0, value))
-      let fillWidth = max(height, proxy.size.width * normalizedValue)
+      let fillWidth = min(proxy.size.width, max(height, proxy.size.width * normalizedValue))
 
       ZStack(alignment: .leading) {
         Capsule(style: .continuous)
-          .fill(Color.primary.opacity(0.16))
+          .fill(Color.primary.opacity(contrast == .increased || renderingMode != .fullColor ? 0.28 : 0.16))
 
-        Capsule(style: .continuous)
-          .fill(Color.primary.opacity(0.88))
-          .frame(width: fillWidth)
+        if normalizedValue > 0 {
+          Capsule(style: .continuous)
+            .fill(.primary)
+            .frame(width: fillWidth)
+            .widgetAccentable()
+        }
       }
     }
     .frame(maxWidth: .infinity)
@@ -728,13 +742,16 @@ private struct WidgetContinuousMeter: View {
 }
 
 private struct WidgetGlassBackground: View {
+  @Environment(\.widgetRenderingMode) private var renderingMode
+
   var body: some View {
-    ContainerRelativeShape()
-      .fill(.regularMaterial)
-      .overlay {
-        ContainerRelativeShape()
-          .stroke(.quaternary, lineWidth: 1)
-      }
+    if renderingMode == .fullColor {
+      ContainerRelativeShape()
+        .fill(.regularMaterial)
+    } else {
+      // WidgetKit supplies Liquid Glass in clear/tinted desktop appearances.
+      Color.clear
+    }
   }
 }
 
@@ -890,9 +907,6 @@ struct CodexTokenUsageWidgetView: View {
           large
         }
       }
-    }
-    .containerBackground(for: .widget) {
-      WidgetGlassBackground()
     }
     .widgetURL(URL(string: "codexquotaglass-noop://token-widget"))
   }
@@ -1061,6 +1075,7 @@ private struct WidgetTokenMediumHeroBlock: View {
 
         HStack(alignment: .firstTextBaseline, spacing: 5) {
           Text(QuotaFormatting.tokenCount(summary.metrics.totalTokens, keepsTrailingDecimal: true))
+            .widgetAccentable()
             .font(.system(size: 38, weight: .semibold, design: .rounded).monospacedDigit())
             .lineLimit(1)
             .minimumScaleFactor(0.56)
@@ -1101,6 +1116,7 @@ private struct WidgetTokenHeroBlock: View {
       Spacer(minLength: 0)
 
       Text(QuotaFormatting.tokenCount(summary.metrics.totalTokens, keepsTrailingDecimal: true))
+        .widgetAccentable()
         .font(.system(size: 92, weight: .semibold, design: .rounded).monospacedDigit())
         .lineLimit(1)
         .minimumScaleFactor(0.22)
@@ -1170,6 +1186,7 @@ private struct WidgetTokenPeriodRow: View {
 
       VStack(alignment: .trailing, spacing: 3) {
         Text(QuotaFormatting.tokenCount(summary.metrics.totalTokens, keepsTrailingDecimal: true))
+          .widgetAccentable()
           .font(.system(size: 24, weight: .semibold, design: .rounded).monospacedDigit())
           .lineLimit(1)
           .minimumScaleFactor(0.58)
@@ -1224,6 +1241,7 @@ private struct WidgetTokenLargeListRow: View {
 
       VStack(alignment: .trailing, spacing: 4) {
         Text(QuotaFormatting.tokenCount(summary.metrics.totalTokens, keepsTrailingDecimal: true))
+          .widgetAccentable()
           .font(.system(size: 28, weight: .semibold, design: .rounded).monospacedDigit())
           .lineLimit(1)
           .minimumScaleFactor(0.56)
@@ -1266,6 +1284,7 @@ private struct WidgetTokenPeriodBlock: View {
 
       HStack(alignment: .firstTextBaseline, spacing: 5) {
         Text(QuotaFormatting.tokenCount(totalTokens, keepsTrailingDecimal: true))
+          .widgetAccentable()
           .font(totalFont)
           .lineLimit(1)
           .minimumScaleFactor(0.55)

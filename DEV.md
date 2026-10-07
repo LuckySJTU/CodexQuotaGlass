@@ -16,9 +16,25 @@ It can authenticate in two ways:
 ## Requirements
 
 - macOS 14 or newer.
-- Xcode 26.4 or newer for the full app bundle and WidgetKit extension.
+- Xcode 27 or newer with the macOS 27 SDK for the full app bundle and WidgetKit extension.
 - Swift 6 toolchain.
 - A personal Apple Development signing team if you want the desktop widget to appear in the macOS widget gallery.
+
+Open Xcode once after installing or updating it, accept its license, and finish
+the first-launch component installation before running the build commands.
+
+## Liquid Glass
+
+On macOS 26 and newer, the app uses native `glassEffect`, `GlassEffectContainer`,
+and glass button styles. macOS 27 supplies the updated material, including its
+system transparency and accessibility preferences, through the same APIs. The
+app still supports macOS 14 and 15 with standard material and bordered buttons.
+
+Desktop widgets let WidgetKit manage the Liquid Glass background. Choose a clear
+widget appearance in macOS to use the system glass treatment. In accented and
+vibrant rendering modes, numbers and progress bars remain monochrome and the
+extension does not draw an extra background or border. Full-color widgets retain
+the standard adaptive material background.
 
 ## Repository Layout
 
@@ -38,7 +54,7 @@ script/install_signed_debug_app.sh    Signed build, install, widget registration
 SwiftPM is useful for fast compile verification of the shared code and menu bar executable:
 
 ```bash
-swift build
+DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build
 ```
 
 Products:
@@ -129,6 +145,18 @@ The script:
 - Launches the app.
 
 If the widget gallery is already open, close and reopen it, then search for `Codex Quota`.
+
+If existing desktop widgets retain an older layout, refresh their hosts during
+installation:
+
+```bash
+./script/install_signed_debug_app.sh --refresh-widgets
+```
+
+This also restarts `chronod` and Notification Center, so desktop widgets may
+briefly reload. It does not remove widgets or their selected content and periods.
+The app requests a debounced timeline reload on launch using its existing cache,
+including when the network quota request fails.
 
 ## Verify Installation
 

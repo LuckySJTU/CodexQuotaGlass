@@ -19,17 +19,24 @@ struct DashboardView: View {
 
         detailStatusCard
 
+        Divider()
+
         MenuBarStyleSettings()
 
         MenuBarLocalUsagePeriodSettings()
 
+        Divider()
+
         DashboardActionsCard(model: model)
+
+        Divider()
 
         AppUpdateCard(model: model)
       }
       .padding(22)
     }
     .frame(minWidth: 680, minHeight: 640)
+    .quotaGlassGroup()
   }
 
   private var header: some View {
@@ -190,6 +197,7 @@ private struct AppUpdateCard: View {
           } label: {
             Label("立即更新", systemImage: "arrow.down.app")
           }
+          .quotaGlassButton(prominent: true)
         }
 
         Button {
@@ -199,9 +207,10 @@ private struct AppUpdateCard: View {
         }
       }
       .controlSize(.small)
+      .quotaGlassButton()
     }
     .padding(16)
-    .quotaGlass(cornerRadius: 18)
+    .frame(maxWidth: .infinity, alignment: .leading)
   }
 
   private var lastCheckedText: String {
@@ -279,7 +288,7 @@ private struct MenuBarLocalUsagePeriodSettings: View {
       }
     }
     .padding(16)
-    .quotaGlass(cornerRadius: 18)
+    .frame(maxWidth: .infinity, alignment: .leading)
   }
 
   private func binding(for period: CodexUsagePeriod) -> Binding<Bool> {
@@ -330,7 +339,7 @@ private struct MenuBarStyleSettings: View {
       .frame(width: 190)
     }
     .padding(16)
-    .quotaGlass(cornerRadius: 18)
+    .frame(maxWidth: .infinity, alignment: .leading)
   }
 }
 
@@ -362,6 +371,7 @@ private struct DashboardActionsCard: View {
         } label: {
           Label(model.isAuthenticating ? "登录中" : "网页登录", systemImage: "safari")
         }
+        .quotaGlassButton(prominent: !model.isLoggedIn)
         .disabled(model.isAuthenticating)
 
         Button {
@@ -394,9 +404,10 @@ private struct DashboardActionsCard: View {
         .disabled(model.isRefreshing)
       }
       .controlSize(.small)
+      .quotaGlassButton()
     }
     .padding(16)
-    .quotaGlass(cornerRadius: 18)
+    .frame(maxWidth: .infinity, alignment: .leading)
   }
 }
 
