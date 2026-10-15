@@ -31,6 +31,10 @@ final class CodexLocalUsageProviderTests: XCTestCase {
     try fixture.writeDetailedSession(tokens: 350)
     allTimeTokens = await fixture.allTimeTokens()
     XCTAssertEqual(allTimeTokens, 350)
+
+    try fixture.removeDetailedSession()
+    allTimeTokens = await fixture.allTimeTokens()
+    XCTAssertEqual(allTimeTokens, 350)
   }
 
   func testLegacyLedgerSeedsPersistentSubagentFallback() async throws {
@@ -47,7 +51,27 @@ final class CodexLocalUsageProviderTests: XCTestCase {
 
     let data = try Data(contentsOf: fixture.ledgerURL)
     let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
-    XCTAssertEqual(object["schemaVersion"] as? Int, 2)
+    XCTAssertEqual(object["schemaVersion"] as? Int, 3)
+  }
+
+  func testSchema2LedgerRestoresDetailedUsageAfterLogRemoval() async throws {
+    let fixture = try UsageFixture()
+    defer { fixture.remove() }
+
+    try fixture.writeSchema2Ledger(
+      stateTokens: 350,
+      detailedTokens: 100,
+      supplementalTokens: 250
+    )
+
+    var allTimeTokens = await fixture.allTimeTokens()
+    XCTAssertEqual(allTimeTokens, 350)
+    allTimeTokens = await fixture.allTimeTokens()
+    XCTAssertEqual(allTimeTokens, 350)
+
+    let data = try Data(contentsOf: fixture.ledgerURL)
+    let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    XCTAssertEqual(object["schemaVersion"] as? Int, 3)
   }
 }
 
@@ -59,6 +83,12 @@ private final class UsageFixture: @unchecked Sendable {
   let sessionID = "subagent-session"
   let eventDate = Date(timeIntervalSince1970: 1_780_000_000)
   let now = Date(timeIntervalSince1970: 1_780_003_600)
+
+  private var detailedSessionURL: URL {
+    codexDirectory
+      .appendingPathComponent("sessions", isDirectory: true)
+      .appendingPathComponent("\(sessionID).jsonl", isDirectory: false)
+  }
 
   init() throws {
     rootURL = FileManager.default.temporaryDirectory
@@ -129,10 +159,14 @@ private final class UsageFixture: @unchecked Sendable {
       return try XCTUnwrap(String(data: data, encoding: .utf8))
     }
     try (lines.joined(separator: "\n") + "\n").write(
-      to: sessionsURL.appendingPathComponent("\(sessionID).jsonl"),
+      to: detailedSessionURL,
       atomically: true,
       encoding: .utf8
     )
+  }
+
+  func removeDetailedSession() throws {
+    try FileManager.default.removeItem(at: detailedSessionURL)
   }
 
   func writeLegacyLedger(tokens: Int) throws {
@@ -144,6 +178,34 @@ private final class UsageFixture: @unchecked Sendable {
           "tokensUsed": tokens,
           "detailedTokens": 0,
           "observedAt": formatter.string(from: now),
+        ],
+      ],
+    ]
+    let data = try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
+    try data.write(to: ledgerURL, options: [.atomic])
+  }
+
+  func writeSchema2Ledger(
+    stateTokens: Int,
+    detailedTokens: Int,
+    supplementalTokens: Int
+  ) throws {
+    let formatter = ISO8601DateFormatter()
+    formatter.formatOptions = [.withInternetDateTime]
+    let object: [String: Any] = [
+      "schemaVersion": 2,
+      "threads": [
+        sessionID: [
+          "tokensUsed": stateTokens,
+          "detailedTokens": detailedTokens,
+          "observedAt": formatter.string(from: now),
+          "isSubagent": true,
+          "supplementalEvents": [
+            [
+              "timestamp": formatter.string(from: eventDate),
+              "tokens": supplementalTokens,
+            ],
+          ],
         ],
       ],
     ]

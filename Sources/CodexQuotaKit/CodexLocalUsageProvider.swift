@@ -217,33 +217,17 @@ public final class CodexLocalUsageProvider: @unchecked Sendable {
       }
     }
 
-    for session in sessionsByID.values {
-      for event in session.events {
-        guard event.timestamp < windows.tomorrowStart else {
-          continue
-        }
-
-        parsedEventCount += 1
-        if latestEventAt == nil || event.timestamp > latestEventAt! {
-          latestEventAt = event.timestamp
-        }
-
-        for period in CodexUsagePeriod.allCases where windows.contains(event.timestamp, in: period) {
-          summaries[period]?.add(event)
-        }
-      }
-    }
-
     let stateUsage = stateUsageEvents(
       now: now,
-      detailedTokenTotalsBySessionID: sessionsByID.mapValues(\.sortScore)
+      calendar: calendar,
+      detailedSessionsByID: sessionsByID
     )
     for event in stateUsage.events {
       guard event.timestamp < windows.tomorrowStart else {
         continue
       }
 
-      parsedEventCount += 1
+      parsedEventCount += max(1, event.requestCount)
       if latestEventAt == nil || event.timestamp > latestEventAt! {
         latestEventAt = event.timestamp
       }
@@ -420,13 +404,10 @@ public final class CodexLocalUsageProvider: @unchecked Sendable {
 
   private func stateUsageEvents(
     now: Date,
-    detailedTokenTotalsBySessionID: [String: Int]
+    calendar: Calendar,
+    detailedSessionsByID: [String: CodexSessionUsage]
   ) -> CodexStateUsageScanResult {
     let databaseURLs = stateDatabaseURLs()
-    guard !databaseURLs.isEmpty else {
-      return CodexStateUsageScanResult()
-    }
-
     var rowsByID: [String: CodexStateThreadUsage] = [:]
     var parsedDatabaseCount = 0
 
@@ -451,12 +432,13 @@ public final class CodexLocalUsageProvider: @unchecked Sendable {
     }
 
     var ledger = stateLedgerCache.load()
-    let isLegacyLedger = ledger.schemaVersion < CodexStateUsageLedger.currentSchemaVersion
+    let needsLegacySupplementMigration = ledger.schemaVersion < 2
 
     for row in rowsByID.values {
-      let detailedTokens = detailedTokenTotalsBySessionID[row.id] ?? 0
+      let detailedSession = detailedSessionsByID[row.id]
+      let detailedTokens = detailedSession?.sortScore ?? ledger.threads[row.id]?.detailedTokens ?? 0
       if var snapshot = ledger.threads[row.id] {
-        if isLegacyLedger, row.isSubagent, snapshot.supplementalEvents.isEmpty {
+        if needsLegacySupplementMigration, row.isSubagent, snapshot.supplementalEvents.isEmpty {
           snapshot.appendSupplementalTokens(
             max(0, row.tokensUsed - detailedTokens),
             at: row.updatedAt
@@ -473,33 +455,77 @@ public final class CodexLocalUsageProvider: @unchecked Sendable {
         snapshot.detailedTokens = max(snapshot.detailedTokens, detailedTokens)
         snapshot.observedAt = now
         snapshot.isSubagent = snapshot.isSubagent || row.isSubagent
+        snapshot.stateUpdatedAt = row.updatedAt
+        if let detailedSession {
+          snapshot.storeDetailedSession(
+            detailedSession,
+            calendar: calendar,
+            fallbackTimestamp: row.updatedAt
+          )
+        }
         ledger.threads[row.id] = snapshot
       } else {
         let supplementalTokens = row.isSubagent ? max(0, row.tokensUsed - detailedTokens) : 0
-        ledger.threads[row.id] = CodexStateThreadSnapshot(
+        var snapshot = CodexStateThreadSnapshot(
           tokensUsed: row.tokensUsed,
           detailedTokens: detailedTokens,
           observedAt: now,
           isSubagent: row.isSubagent,
+          stateUpdatedAt: row.updatedAt,
+          detailedEvents: [],
           supplementalEvents: supplementalTokens > 0
             ? [CodexStateSupplementalEvent(timestamp: row.updatedAt, tokens: supplementalTokens)]
             : []
         )
+        if let detailedSession {
+          snapshot.storeDetailedSession(
+            detailedSession,
+            calendar: calendar,
+            fallbackTimestamp: row.updatedAt
+          )
+        }
+        ledger.threads[row.id] = snapshot
       }
     }
 
     // Keep snapshots after Codex removes rows from SQLite. Detailed logs may still
     // arrive later, in which case they replace the persisted total-only fallback.
-    for id in ledger.threads.keys where rowsByID[id] == nil {
-      guard
-        let detailedTokens = detailedTokenTotalsBySessionID[id],
-        var snapshot = ledger.threads[id]
-      else {
+    for (id, detailedSession) in detailedSessionsByID where rowsByID[id] == nil {
+      if var snapshot = ledger.threads[id] {
+        snapshot.reconcileDetailedTokens(detailedSession.sortScore)
+        snapshot.storeDetailedSession(
+          detailedSession,
+          calendar: calendar,
+          fallbackTimestamp: snapshot.historicalTimestamp
+        )
+        snapshot.observedAt = now
+        ledger.threads[id] = snapshot
+      } else {
+        var snapshot = CodexStateThreadSnapshot(
+          tokensUsed: detailedSession.sortScore,
+          detailedTokens: detailedSession.sortScore,
+          observedAt: now,
+          isSubagent: false,
+          stateUpdatedAt: nil,
+          detailedEvents: [],
+          supplementalEvents: []
+        )
+        snapshot.storeDetailedSession(
+          detailedSession,
+          calendar: calendar,
+          fallbackTimestamp: now
+        )
+        ledger.threads[id] = snapshot
+      }
+    }
+
+    // Schema 2 remembered how many detailed tokens had been parsed, but not the
+    // events themselves. Restore those totals before Codex removes more JSONL files.
+    for id in ledger.threads.keys {
+      guard var snapshot = ledger.threads[id] else {
         continue
       }
-
-      snapshot.reconcileDetailedTokens(detailedTokens)
-      snapshot.detailedTokens = max(snapshot.detailedTokens, detailedTokens)
+      snapshot.ensurePersistedDetailedUsage(at: snapshot.historicalTimestamp)
       ledger.threads[id] = snapshot
     }
 
@@ -507,7 +533,19 @@ public final class CodexLocalUsageProvider: @unchecked Sendable {
     try? stateLedgerCache.save(ledger)
 
     let events = ledger.threads.flatMap { id, snapshot in
-      snapshot.supplementalEvents.compactMap { event -> CodexUsageEvent? in
+      let detailedEvents = snapshot.detailedEvents.compactMap { event -> CodexUsageEvent? in
+        guard event.metrics.hasUsage else {
+          return nil
+        }
+
+        return CodexUsageEvent(
+          timestamp: event.timestamp,
+          sessionID: id,
+          metrics: event.metrics,
+          requestCount: event.requestCount
+        )
+      }
+      let supplementalEvents = snapshot.supplementalEvents.compactMap { event -> CodexUsageEvent? in
         guard event.tokens > 0 else {
           return nil
         }
@@ -515,9 +553,11 @@ public final class CodexLocalUsageProvider: @unchecked Sendable {
         return CodexUsageEvent(
           timestamp: event.timestamp,
           sessionID: id,
-          metrics: CodexTokenMetrics(totalTokens: event.tokens)
+          metrics: CodexTokenMetrics(totalTokens: event.tokens),
+          requestCount: 0
         )
       }
+      return detailedEvents + supplementalEvents
     }
 
     return CodexStateUsageScanResult(
@@ -671,6 +711,7 @@ private struct CodexUsageEvent {
   var timestamp: Date
   var sessionID: String
   var metrics: CodexTokenMetrics
+  var requestCount: Int = 1
 }
 
 private struct CodexSessionUsage {
@@ -681,6 +722,28 @@ private struct CodexSessionUsage {
     events.reduce(0) { partialResult, event in
       partialResult + event.metrics.totalTokens
     }
+  }
+
+  func compactedDetailedEvents(calendar: Calendar) -> [CodexStateDetailedEvent] {
+    var eventsByDay: [Date: CodexStateDetailedEvent] = [:]
+
+    for event in events {
+      let day = calendar.startOfDay(for: event.timestamp)
+      if var existing = eventsByDay[day] {
+        existing.timestamp = max(existing.timestamp, event.timestamp)
+        existing.metrics.add(event.metrics)
+        existing.requestCount += event.requestCount
+        eventsByDay[day] = existing
+      } else {
+        eventsByDay[day] = CodexStateDetailedEvent(
+          timestamp: event.timestamp,
+          metrics: event.metrics,
+          requestCount: event.requestCount
+        )
+      }
+    }
+
+    return eventsByDay.values.sorted { $0.timestamp < $1.timestamp }
   }
 }
 
@@ -717,11 +780,19 @@ private struct CodexStateSupplementalEvent: Codable, Equatable {
   var tokens: Int
 }
 
+private struct CodexStateDetailedEvent: Codable, Equatable {
+  var timestamp: Date
+  var metrics: CodexTokenMetrics
+  var requestCount: Int
+}
+
 private struct CodexStateThreadSnapshot: Codable, Equatable {
   var tokensUsed: Int
   var detailedTokens: Int
   var observedAt: Date
   var isSubagent: Bool
+  var stateUpdatedAt: Date?
+  var detailedEvents: [CodexStateDetailedEvent]
   var supplementalEvents: [CodexStateSupplementalEvent]
 
   private enum CodingKeys: String, CodingKey {
@@ -729,6 +800,8 @@ private struct CodexStateThreadSnapshot: Codable, Equatable {
     case detailedTokens
     case observedAt
     case isSubagent
+    case stateUpdatedAt
+    case detailedEvents
     case supplementalEvents
   }
 
@@ -737,12 +810,16 @@ private struct CodexStateThreadSnapshot: Codable, Equatable {
     detailedTokens: Int,
     observedAt: Date,
     isSubagent: Bool,
+    stateUpdatedAt: Date?,
+    detailedEvents: [CodexStateDetailedEvent],
     supplementalEvents: [CodexStateSupplementalEvent]
   ) {
     self.tokensUsed = tokensUsed
     self.detailedTokens = detailedTokens
     self.observedAt = observedAt
     self.isSubagent = isSubagent
+    self.stateUpdatedAt = stateUpdatedAt
+    self.detailedEvents = detailedEvents
     self.supplementalEvents = supplementalEvents
   }
 
@@ -752,6 +829,11 @@ private struct CodexStateThreadSnapshot: Codable, Equatable {
     detailedTokens = try container.decode(Int.self, forKey: .detailedTokens)
     observedAt = try container.decode(Date.self, forKey: .observedAt)
     isSubagent = try container.decodeIfPresent(Bool.self, forKey: .isSubagent) ?? false
+    stateUpdatedAt = try container.decodeIfPresent(Date.self, forKey: .stateUpdatedAt)
+    detailedEvents = try container.decodeIfPresent(
+      [CodexStateDetailedEvent].self,
+      forKey: .detailedEvents
+    ) ?? []
     supplementalEvents = try container.decodeIfPresent(
       [CodexStateSupplementalEvent].self,
       forKey: .supplementalEvents
@@ -788,6 +870,65 @@ private struct CodexStateThreadSnapshot: Codable, Equatable {
     )
   }
 
+  mutating func storeDetailedSession(
+    _ session: CodexSessionUsage,
+    calendar: Calendar,
+    fallbackTimestamp: Date
+  ) {
+    let compactedEvents = session.compactedDetailedEvents(calendar: calendar)
+    guard !compactedEvents.isEmpty else {
+      return
+    }
+
+    let parsedTokens = session.sortScore
+    let rememberedTokens = max(
+      detailedTokens,
+      detailedEvents.reduce(0) { $0 + $1.metrics.totalTokens }
+    )
+
+    if detailedEvents.isEmpty {
+      detailedEvents = compactedEvents
+      let missingTokens = max(0, rememberedTokens - parsedTokens)
+      if missingTokens > 0 {
+        detailedEvents.append(
+          CodexStateDetailedEvent(
+            timestamp: fallbackTimestamp,
+            metrics: CodexTokenMetrics(totalTokens: missingTokens),
+            requestCount: 0
+          )
+        )
+      }
+    } else if parsedTokens >= rememberedTokens {
+      // A JSONL file contains the full session history, so prefer its detailed metrics.
+      detailedEvents = compactedEvents
+    }
+
+    detailedTokens = max(rememberedTokens, parsedTokens)
+  }
+
+  mutating func ensurePersistedDetailedUsage(at timestamp: Date) {
+    let persistedTokens = detailedEvents.reduce(0) { $0 + $1.metrics.totalTokens }
+    let missingTokens = max(0, detailedTokens - persistedTokens)
+    guard missingTokens > 0 else {
+      return
+    }
+
+    detailedEvents.append(
+      CodexStateDetailedEvent(
+        timestamp: timestamp,
+        metrics: CodexTokenMetrics(totalTokens: missingTokens),
+        requestCount: 0
+      )
+    )
+  }
+
+  var historicalTimestamp: Date {
+    stateUpdatedAt
+      ?? detailedEvents.map(\.timestamp).max()
+      ?? supplementalEvents.map(\.timestamp).max()
+      ?? observedAt
+  }
+
   mutating func consumeSupplementalTokens(_ tokens: Int) {
     var remaining = tokens
     guard remaining > 0 else {
@@ -805,7 +946,7 @@ private struct CodexStateThreadSnapshot: Codable, Equatable {
 }
 
 private struct CodexStateUsageLedger: Codable, Equatable {
-  static let currentSchemaVersion = 2
+  static let currentSchemaVersion = 3
 
   var schemaVersion: Int = currentSchemaVersion
   var threads: [String: CodexStateThreadSnapshot] = [:]
@@ -897,7 +1038,7 @@ private struct MutablePeriodSummary {
 
   mutating func add(_ event: CodexUsageEvent) {
     metrics.add(event.metrics)
-    requestCount += 1
+    requestCount += event.requestCount
     sessionIDs.insert(event.sessionID)
   }
 
