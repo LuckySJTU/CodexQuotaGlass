@@ -148,6 +148,7 @@ public final class CodexLocalUsageProvider: @unchecked Sendable {
   private let fileManager: FileManager
   private let isoFormatter: ISO8601DateFormatter
   private let stateLedgerCache: CodexStateUsageLedgerCache
+  private let indexDirectory: URL
   private var sessionCache: [String: CachedSessionUsage] = [:]
 
   public convenience init(
@@ -169,11 +170,24 @@ public final class CodexLocalUsageProvider: @unchecked Sendable {
     self.codexDirectory = codexDirectory
     self.fileManager = fileManager
     stateLedgerCache = CodexStateUsageLedgerCache(fileURL: stateLedgerFileURL)
+    let cacheRoot = stateLedgerFileURL?.deletingLastPathComponent()
+      ?? URL.cachesDirectory.appendingPathComponent(QuotaSnapshotCache.appSupportDirectoryName)
+    indexDirectory = cacheRoot.appendingPathComponent("usage-index-v1", isDirectory: true)
     isoFormatter = ISO8601DateFormatter()
     isoFormatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
   }
 
   public func loadSummary(now: Date = Date(), calendar: Calendar = .current) async -> CodexLocalUsageSummary {
+    await loadUsage(snapshot: nil, accountID: nil, history: .init(), now: now, calendar: calendar).summary
+  }
+
+  public func loadUsage(
+    snapshot: QuotaSnapshot?,
+    accountID: String?,
+    history: QuotaEstimateHistory,
+    now: Date = Date(),
+    calendar: Calendar = .current
+  ) async -> (summary: CodexLocalUsageSummary, history: QuotaEstimateHistory) {
     let windows = UsageWindows(now: now, calendar: calendar)
     var summaries = Dictionary(
       uniqueKeysWithValues: CodexUsagePeriod.allCases.map {
@@ -184,6 +198,15 @@ public final class CodexLocalUsageProvider: @unchecked Sendable {
     let files = sessionFiles()
     let activeCacheKeys = Set(files.map(\.cacheKey))
     sessionCache = sessionCache.filter { activeCacheKeys.contains($0.key) }
+    if sessionCache.isEmpty {
+      try? fileManager.createDirectory(at: indexDirectory, withIntermediateDirectories: true)
+      let activeIndexes = Set(files.map(\.indexName))
+      for name in (try? fileManager.contentsOfDirectory(atPath: indexDirectory.path)) ?? [] {
+        if name.hasSuffix(".jsonl.index"), !activeIndexes.contains(name) {
+          try? fileManager.removeItem(at: indexDirectory.appendingPathComponent(name))
+        }
+      }
+    }
 
     var sessionsByID: [String: CodexSessionUsage] = [:]
     var parsedFileCount = 0
@@ -193,13 +216,26 @@ public final class CodexLocalUsageProvider: @unchecked Sendable {
 
     for file in files {
       do {
+        let indexURL = indexDirectory.appendingPathComponent(file.indexName)
+        var cached = sessionCache[file.cacheKey]
+        if cached == nil, let data = try? Data(contentsOf: indexURL) {
+          cached = try? JSONDecoder().decode(CachedSessionUsage.self, from: data)
+        }
         let session: CodexSessionUsage
-        if let cached = sessionCache[file.cacheKey], cached.signature == file.signature {
+        if let cached, cached.signature == file.signature, cached.hasSameDays(as: calendar) {
+          sessionCache[file.cacheKey] = cached
           session = cached.session
           cacheHitFileCount += 1
         } else {
-          session = try await tokenSession(in: file.url)
-          sessionCache[file.cacheKey] = CachedSessionUsage(signature: file.signature, session: session)
+          let updated = try tokenSession(in: file, cached: cached, calendar: calendar)
+          sessionCache[file.cacheKey] = updated
+          // Keep appends in memory between checkpoints instead of rewriting a long session on each poll.
+          let chunk = 32 * 1024 * 1024
+          if cached?.canResume(file.signature, calendar: calendar) != true
+            || (cached?.signature.byteCount ?? 0) / chunk != file.signature.byteCount / chunk {
+            try? JSONEncoder().encode(updated).write(to: indexURL, options: .atomic)
+          }
+          session = updated.session
           parsedFileCount += 1
         }
 
@@ -219,12 +255,22 @@ public final class CodexLocalUsageProvider: @unchecked Sendable {
 
     let stateUsage = stateUsageEvents(
       now: now,
-      calendar: calendar,
       detailedSessionsByID: sessionsByID
     )
+    let checkCoverage = snapshot.map { history.needsBaseline(for: $0) } ?? false
+    var missingDetailDates: [Date] = []
     for event in stateUsage.events {
       guard event.timestamp < windows.tomorrowStart else {
         continue
+      }
+
+      if checkCoverage, event.requestCount > 0 {
+        let session = sessionsByID[event.sessionID]
+        let day = calendar.startOfDay(for: event.timestamp)
+        let logged = session?.eventsByDay[day]?.metrics.totalTokens ?? 0
+        if logged < event.metrics.totalTokens, session?.accountID == nil || session?.accountID == accountID {
+          missingDetailDates.append(event.timestamp)
+        }
       }
 
       parsedEventCount += max(1, event.requestCount)
@@ -237,7 +283,13 @@ public final class CodexLocalUsageProvider: @unchecked Sendable {
       }
     }
 
-    return CodexLocalUsageSummary(
+    var updatedHistory = history
+    if let snapshot {
+      updatedHistory.record(
+        snapshot, accountID: accountID, sessions: sessionsByID, missingDetailDates: missingDetailDates
+      )
+    }
+    let summary = CodexLocalUsageSummary(
       periods: CodexUsagePeriod.allCases.map { summaries[$0]?.frozen() ?? CodexUsagePeriodSummary(period: $0) },
       codexDirectory: codexDirectory.path,
       scannedFileCount: files.count + stateUsage.scannedDatabaseCount,
@@ -247,6 +299,7 @@ public final class CodexLocalUsageProvider: @unchecked Sendable {
       latestEventAt: latestEventAt,
       generatedAt: now
     )
+    return (summary, updatedHistory)
   }
 
   private func sessionFiles() -> [CodexLogFile] {
@@ -259,7 +312,7 @@ public final class CodexLocalUsageProvider: @unchecked Sendable {
     for root in roots where fileManager.fileExists(atPath: root.path) {
       guard let enumerator = fileManager.enumerator(
         at: root,
-        includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey],
+        includingPropertiesForKeys: [],
         options: [.skipsHiddenFiles]
       ) else {
         continue
@@ -281,70 +334,83 @@ public final class CodexLocalUsageProvider: @unchecked Sendable {
     return files.sorted { $0.url.path < $1.url.path }
   }
 
-  private func tokenSession(in file: URL) async throws -> CodexSessionUsage {
-    var sessionID = file.deletingPathExtension().lastPathComponent
-    var previousTotal: CodexTokenMetrics?
-    var seenTotalMetrics = Set<CodexTokenMetrics>()
-    var events: [CodexUsageEvent] = []
-
-    for try await line in file.lines {
-      guard line.contains("\"token_count\"") || line.contains("\"session_meta\"") else {
-        continue
-      }
-
-      guard
-        let data = line.data(using: .utf8),
-        let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-        let type = object["type"] as? String
-      else {
-        continue
-      }
-
-      if type == "session_meta" {
-        if
-          let payload = object["payload"] as? [String: Any],
-          let id = payload["id"] as? String,
-          !id.isEmpty
-        {
-          sessionID = id
-        }
-        continue
-      }
-
-      guard
-        type == "event_msg",
-        let payload = object["payload"] as? [String: Any],
-        payload["type"] as? String == "token_count",
-        let timestampText = object["timestamp"] as? String,
-        let timestamp = isoFormatter.date(from: timestampText),
-        let info = payload["info"] as? [String: Any]
-      else {
-        continue
-      }
-
-      let total = metrics(from: info["total_token_usage"])
-      let last = metrics(from: info["last_token_usage"])
-
-      if let total, !seenTotalMetrics.insert(total).inserted {
-        continue
-      }
-
-      let increment = usageIncrement(total: total, last: last, previousTotal: &previousTotal)
-
-      guard increment.hasUsage else {
-        continue
-      }
-
-      events.append(
-        CodexUsageEvent(
-          timestamp: timestamp,
-          sessionID: sessionID,
-          metrics: increment
-        )
+  private func tokenSession(
+    in file: CodexLogFile, cached: CachedSessionUsage?, calendar: Calendar
+  ) throws -> CachedSessionUsage {
+    let handle = try FileHandle(forReadingFrom: file.url)
+    defer { try? handle.close() }
+    var result: CachedSessionUsage
+    if let cached, cached.canResume(file.signature, calendar: calendar) {
+      result = cached
+      result.signature = file.signature
+      try handle.seek(toOffset: UInt64(cached.offset))
+    } else {
+      var dayCalendar = Calendar(identifier: calendar.identifier)
+      dayCalendar.timeZone = calendar.timeZone
+      result = CachedSessionUsage(
+        signature: file.signature, calendar: dayCalendar,
+        session: CodexSessionUsage(id: file.url.deletingPathExtension().lastPathComponent)
       )
     }
 
-    return CodexSessionUsage(id: sessionID, events: events)
+    // Read only the bytes present at enumeration. Replay an unfinished JSON line next time.
+    var remaining = file.signature.byteCount - result.offset
+    var buffer = Data()
+    while remaining > 0, let chunk = try handle.read(upToCount: min(remaining, 256 * 1024)), !chunk.isEmpty {
+      remaining -= chunk.count
+      buffer.append(chunk)
+      var start = buffer.startIndex
+      while let end = buffer[start...].firstIndex(of: 0x0A) {
+        parseRecord(buffer[start..<end], into: &result)
+        start = end + 1
+      }
+      if start > buffer.startIndex {
+        result.offset += start - buffer.startIndex
+        buffer = Data(buffer[start...])
+      }
+    }
+    if !buffer.isEmpty, parseRecord(buffer, into: &result) {
+      result.offset += buffer.count
+    }
+    return result
+  }
+
+  private static let tokenMarker = Data("\"token_count\"".utf8)
+  private static let metaMarker = Data("\"session_meta\"".utf8)
+
+  @discardableResult
+  private func parseRecord(_ line: Data, into result: inout CachedSessionUsage) -> Bool {
+    guard line.range(of: Self.tokenMarker) != nil || line.range(of: Self.metaMarker) != nil,
+          let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+          let type = object["type"] as? String, let payload = object["payload"] as? [String: Any]
+    else { return false }
+
+    if type == "session_meta" {
+      if let id = payload["id"] as? String, !id.isEmpty {
+        result.session.id = id
+        result.session.accountID = payload["creator_account_id"] as? String
+      }
+      return true
+    }
+
+    guard type == "event_msg", payload["type"] as? String == "token_count",
+          let timestampText = object["timestamp"] as? String,
+          let timestamp = isoFormatter.date(from: timestampText),
+          let info = payload["info"] as? [String: Any]
+    else { return true }
+
+    let total = metrics(from: info["total_token_usage"])
+    if let total, !result.seenTotalMetrics.insert(total).inserted { return true }
+    let increment = usageIncrement(
+      total: total, last: metrics(from: info["last_token_usage"]), previousTotal: &result.previousTotal
+    )
+    if increment.hasUsage {
+      let event = CodexUsageEvent(
+        timestamp: timestamp, sessionID: result.session.id, metrics: increment, quota: LogQuota(payload)
+      )
+      result.session.append(event, calendar: result.calendar)
+    }
+    return true
   }
 
   private func usageIncrement(
@@ -404,7 +470,6 @@ public final class CodexLocalUsageProvider: @unchecked Sendable {
 
   private func stateUsageEvents(
     now: Date,
-    calendar: Calendar,
     detailedSessionsByID: [String: CodexSessionUsage]
   ) -> CodexStateUsageScanResult {
     let databaseURLs = stateDatabaseURLs()
@@ -459,7 +524,6 @@ public final class CodexLocalUsageProvider: @unchecked Sendable {
         if let detailedSession {
           snapshot.storeDetailedSession(
             detailedSession,
-            calendar: calendar,
             fallbackTimestamp: row.updatedAt
           )
         }
@@ -480,7 +544,6 @@ public final class CodexLocalUsageProvider: @unchecked Sendable {
         if let detailedSession {
           snapshot.storeDetailedSession(
             detailedSession,
-            calendar: calendar,
             fallbackTimestamp: row.updatedAt
           )
         }
@@ -495,7 +558,6 @@ public final class CodexLocalUsageProvider: @unchecked Sendable {
         snapshot.reconcileDetailedTokens(detailedSession.sortScore)
         snapshot.storeDetailedSession(
           detailedSession,
-          calendar: calendar,
           fallbackTimestamp: snapshot.historicalTimestamp
         )
         snapshot.observedAt = now
@@ -512,7 +574,6 @@ public final class CodexLocalUsageProvider: @unchecked Sendable {
         )
         snapshot.storeDetailedSession(
           detailedSession,
-          calendar: calendar,
           fallbackTimestamp: now
         )
         ledger.threads[id] = snapshot
@@ -643,19 +704,18 @@ public final class CodexLocalUsageProvider: @unchecked Sendable {
 
   private func codexLogFile(for url: URL) -> CodexLogFile? {
     guard
-      let resourceValues = try? url.resourceValues(forKeys: [
-        .contentModificationDateKey,
-        .fileSizeKey,
-        .isRegularFileKey,
-      ]),
-      resourceValues.isRegularFile == true
+      let attributes = try? fileManager.attributesOfItem(atPath: url.path),
+      attributes[.type] as? FileAttributeType == .typeRegular,
+      let fileID = attributes[.systemFileNumber] as? UInt64,
+      let size = attributes[.size] as? Int
     else {
       return nil
     }
 
     let signature = CodexLogFileSignature(
-      byteCount: resourceValues.fileSize ?? 0,
-      modifiedAt: resourceValues.contentModificationDate ?? .distantPast
+      fileID: fileID,
+      byteCount: size,
+      modifiedAt: attributes[.modificationDate] as? Date ?? .distantPast
     )
 
     return CodexLogFile(url: url, signature: signature)
@@ -700,56 +760,63 @@ private struct CodexLogFile {
   var cacheKey: String {
     url.path
   }
+
+  var indexName: String { url.lastPathComponent + ".index" }
 }
 
-private struct CodexLogFileSignature: Equatable {
+private struct CodexLogFileSignature: Codable, Equatable {
+  var fileID: UInt64
   var byteCount: Int
   var modifiedAt: Date
 }
 
-private struct CodexUsageEvent {
+struct CodexUsageEvent: Codable {
   var timestamp: Date
   var sessionID: String
   var metrics: CodexTokenMetrics
   var requestCount: Int = 1
+  var quota: LogQuota?
 }
 
-private struct CodexSessionUsage {
+struct CodexSessionUsage: Codable {
   var id: String
-  var events: [CodexUsageEvent]
+  var accountID: String?
+  var events: [CodexUsageEvent] = []
+  var sortScore = 0
+  fileprivate var eventsByDay: [Date: CodexStateDetailedEvent] = [:]
 
-  var sortScore: Int {
-    events.reduce(0) { partialResult, event in
-      partialResult + event.metrics.totalTokens
+  mutating func append(_ event: CodexUsageEvent, calendar: Calendar) {
+    events.append(event)
+    sortScore += event.metrics.totalTokens
+    let day = calendar.startOfDay(for: event.timestamp)
+    if var existing = eventsByDay[day] {
+      existing.timestamp = max(existing.timestamp, event.timestamp)
+      existing.metrics.add(event.metrics)
+      existing.requestCount += event.requestCount
+      eventsByDay[day] = existing
+    } else {
+      eventsByDay[day] = CodexStateDetailedEvent(
+        timestamp: event.timestamp, metrics: event.metrics, requestCount: event.requestCount
+      )
     }
-  }
-
-  func compactedDetailedEvents(calendar: Calendar) -> [CodexStateDetailedEvent] {
-    var eventsByDay: [Date: CodexStateDetailedEvent] = [:]
-
-    for event in events {
-      let day = calendar.startOfDay(for: event.timestamp)
-      if var existing = eventsByDay[day] {
-        existing.timestamp = max(existing.timestamp, event.timestamp)
-        existing.metrics.add(event.metrics)
-        existing.requestCount += event.requestCount
-        eventsByDay[day] = existing
-      } else {
-        eventsByDay[day] = CodexStateDetailedEvent(
-          timestamp: event.timestamp,
-          metrics: event.metrics,
-          requestCount: event.requestCount
-        )
-      }
-    }
-
-    return eventsByDay.values.sorted { $0.timestamp < $1.timestamp }
   }
 }
 
-private struct CachedSessionUsage {
+private struct CachedSessionUsage: Codable {
   var signature: CodexLogFileSignature
+  var calendar: Calendar
   var session: CodexSessionUsage
+  var offset = 0
+  var previousTotal: CodexTokenMetrics?
+  var seenTotalMetrics = Set<CodexTokenMetrics>()
+
+  func hasSameDays(as other: Calendar) -> Bool {
+    calendar.identifier == other.identifier && calendar.timeZone == other.timeZone
+  }
+
+  func canResume(_ file: CodexLogFileSignature, calendar: Calendar) -> Bool {
+    hasSameDays(as: calendar) && file.fileID == signature.fileID && file.byteCount > signature.byteCount
+  }
 }
 
 private struct CodexStateUsageScanResult {
@@ -872,10 +939,9 @@ private struct CodexStateThreadSnapshot: Codable, Equatable {
 
   mutating func storeDetailedSession(
     _ session: CodexSessionUsage,
-    calendar: Calendar,
     fallbackTimestamp: Date
   ) {
-    let compactedEvents = session.compactedDetailedEvents(calendar: calendar)
+    let compactedEvents = session.eventsByDay.values.sorted { $0.timestamp < $1.timestamp }
     guard !compactedEvents.isEmpty else {
       return
     }

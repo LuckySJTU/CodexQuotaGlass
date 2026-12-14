@@ -12,6 +12,14 @@ struct DashboardView: View {
 
         quotaSection
 
+        if model.isLoggedIn {
+          QuotaEstimateCard(
+            snapshot: model.snapshot,
+            history: model.quotaEstimates,
+            isRefreshing: model.isRefreshingLocalUsage
+          )
+        }
+
         LocalUsageSummaryCard(
           summary: model.localUsageSummary,
           isRefreshing: model.isRefreshingLocalUsage

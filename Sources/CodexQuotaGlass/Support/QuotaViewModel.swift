@@ -14,6 +14,7 @@ final class QuotaViewModel: ObservableObject {
   @Published private(set) var isLoggedIn: Bool
   @Published private(set) var statusText: String
   @Published private(set) var localUsageSummary: CodexLocalUsageSummary
+  @Published private(set) var quotaEstimates = QuotaEstimateHistory()
   @Published private(set) var isRefreshingLocalUsage = false
   @Published private(set) var updateState: AppUpdateState
   @Published private(set) var accountInfo: CodexAccountInfo?
@@ -22,8 +23,9 @@ final class QuotaViewModel: ObservableObject {
   private let provider: CodexQuotaProvider
   private let accountClient: CodexAccountAPIClient
   private let localUsageProvider: CodexLocalUsageProvider
+  private var estimateStore: QuotaEstimateStore?
   private let appUpdateManager: AppUpdateManager
-  private let autoRefreshIntervalNanoseconds: UInt64 = 10 * 60 * 1_000_000_000
+  private let autoRefreshInterval: TimeInterval = 10 * 60
   private let minimumLocalUsageRefreshInterval: TimeInterval = 30 * 60
   private let minimumAccountInfoRefreshInterval: TimeInterval = 24 * 60 * 60
   private let widgetReloadDebounceNanoseconds: UInt64 = 2 * 1_000_000_000
@@ -56,7 +58,9 @@ final class QuotaViewModel: ObservableObject {
       )
     }
     accountInfo = initialAccountInfo
-    localUsageSummary = CodexLocalUsageSummaryCache().load() ?? .empty()
+    let cachedUsage = CodexLocalUsageSummaryCache().load()
+    localUsageSummary = cachedUsage ?? .empty()
+    lastLocalUsageRefreshAt = cachedUsage?.generatedAt
     updateState = appUpdateManager.initialState()
     if hasAuth {
       statusText = initialSnapshot.isPlaceholder
@@ -68,7 +72,9 @@ final class QuotaViewModel: ObservableObject {
       accountInfoStatusText = "去登录"
     }
 
-    if !hasAuth {
+    if hasAuth {
+      restoreEstimates()
+    } else {
       saveLoggedOutSnapshot(initialSnapshot)
     }
 
@@ -94,13 +100,19 @@ final class QuotaViewModel: ObservableObject {
       return
     }
 
-    let refreshInterval = autoRefreshIntervalNanoseconds
+    let refreshInterval = autoRefreshInterval
     autoRefreshTask = Task { [weak self] in
       await self?.refresh()
       await self?.checkForUpdatesIfNeeded()
 
       while !Task.isCancelled {
-        try? await Task.sleep(nanoseconds: refreshInterval)
+        var delay = refreshInterval
+        if let snapshot = self?.snapshot, QuotaEstimateHistory.isValid(snapshot) {
+          let untilReset = snapshot.weekly.resetsAt.timeIntervalSinceNow
+          if untilReset > 0 { delay = min(delay, untilReset + 1) }
+        }
+        try? await Task.sleep(for: .seconds(delay))
+        guard !Task.isCancelled else { return }
         await self?.refresh()
         await self?.checkForUpdatesIfNeeded()
       }
@@ -117,14 +129,9 @@ final class QuotaViewModel: ObservableObject {
       isRefreshing = false
     }
 
-    if shouldRefreshLocalUsage(force: forceLocalUsage) {
-      Task { [weak self] in
-        await self?.refreshLocalUsage(force: forceLocalUsage)
-      }
-    }
-
     guard provider.apiClient.tokenStore.hasPrivateAuth else {
       showLoggedOutState()
+      scheduleLocalUsage(force: forceLocalUsage, quota: nil)
       return
     }
 
@@ -136,11 +143,13 @@ final class QuotaViewModel: ObservableObject {
       isLoggedIn = true
       let refreshedSnapshot = snapshotPreservingAccountFields(refreshed)
       snapshot = refreshedSnapshot
+      scheduleLocalUsage(force: forceLocalUsage, quota: refreshedSnapshot)
       persistSnapshotIfAccountFieldsWerePreserved(refreshedSnapshot, original: refreshed)
       statusText = "更新于 \(QuotaFormatting.capturedTime(refreshedSnapshot.capturedAt))"
       await refreshAccountInfo(fallbackSnapshot: refreshedSnapshot, force: forceAccountInfo)
       reloadSystemSurfaces(snapshot: snapshot)
     } catch {
+      scheduleLocalUsage(force: forceLocalUsage, quota: nil)
       let cached = provider.loadCachedOrPlaceholder()
       snapshot = cached
       applyFallbackAccountInfo(from: cached, reason: error.localizedDescription)
@@ -150,29 +159,46 @@ final class QuotaViewModel: ObservableObject {
     }
   }
 
-  func refreshLocalUsage(force: Bool = false) async {
-    guard !isRefreshingLocalUsage else {
-      return
-    }
+  private func restoreEstimates() {
+    let tokenStore = provider.apiClient.tokenStore
+    let store = QuotaEstimateStore(
+      directory: tokenStore.authFileURL.deletingLastPathComponent(),
+      accountID: try? tokenStore.loadPrivateAuth().tokens.usageAccountID
+    )
+    estimateStore = store
+    quotaEstimates = store.load()
+  }
 
-    if !shouldRefreshLocalUsage(force: force) {
-      return
-    }
-
+  private func scheduleLocalUsage(force: Bool, quota: QuotaSnapshot?) {
+    let needsBaseline = quota.map { quotaEstimates.needsBaseline(for: $0) } ?? false
+    guard !isRefreshingLocalUsage, needsBaseline || shouldRefreshLocalUsage(force: force) else { return }
     isRefreshingLocalUsage = true
+    Task { [weak self] in
+      await self?.refreshLocalUsage(quota: quota)
+    }
+  }
+
+  private func refreshLocalUsage(quota: QuotaSnapshot?) async {
     defer {
       isRefreshingLocalUsage = false
     }
 
     let localUsageProvider = localUsageProvider
-    let summary = await Task.detached(priority: .utility) {
-      await localUsageProvider.loadSummary()
+    let store = estimateStore
+    let history = quotaEstimates
+    let (summary, updated) = await Task.detached(priority: .utility) {
+      let result = await localUsageProvider.loadUsage(
+        snapshot: quota, accountID: store?.accountID, history: history
+      )
+      if result.history != history { try? store?.save(result.history) }
+      try? CodexLocalUsageSummaryCache().save(result.summary)
+      return result
     }.value
+    if isLoggedIn, store?.accountID == estimateStore?.accountID, history != updated {
+      quotaEstimates = updated
+    }
     localUsageSummary = summary
     lastLocalUsageRefreshAt = summary.generatedAt
-    try? await Task.detached(priority: .utility) {
-      try CodexLocalUsageSummaryCache().save(summary)
-    }.value
     reloadSystemSurfaces(localUsageSummary: summary)
   }
 
@@ -290,6 +316,7 @@ final class QuotaViewModel: ObservableObject {
 
       statusText = "登录成功，正在刷新"
       isLoggedIn = true
+      restoreEstimates()
       await refresh(forceLocalUsage: true, forceAccountInfo: true)
     } catch {
       statusText = "登录失败：\(error.localizedDescription)"
@@ -305,6 +332,7 @@ final class QuotaViewModel: ObservableObject {
 
       statusText = didImport ? "已从 Codex 快捷登录，正在刷新" : "已使用私有登录"
       isLoggedIn = true
+      restoreEstimates()
       await refresh(forceLocalUsage: true, forceAccountInfo: true)
     } catch {
       statusText = "导入失败：\(error.localizedDescription)"
@@ -422,6 +450,8 @@ final class QuotaViewModel: ObservableObject {
   private func showLoggedOutState() {
     let placeholder = QuotaSnapshot.placeholder()
     isLoggedIn = false
+    estimateStore = nil
+    quotaEstimates = QuotaEstimateHistory()
     snapshot = placeholder
     accountInfo = nil
     accountInfoStatusText = "去登录"

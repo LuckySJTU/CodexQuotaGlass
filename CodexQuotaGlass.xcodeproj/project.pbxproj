@@ -11,6 +11,7 @@
 		A01000000000000000000002 /* Sources/CodexQuotaGlass/Support/QuotaViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F01000000000000000000002 /* Sources/CodexQuotaGlass/Support/QuotaViewModel.swift */; };
 		A01000000000000000000003 /* Sources/CodexQuotaGlass/Support/GlassSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = F01000000000000000000003 /* Sources/CodexQuotaGlass/Support/GlassSupport.swift */; };
 		A01000000000000000000004 /* Sources/CodexQuotaGlass/Views/DashboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F01000000000000000000004 /* Sources/CodexQuotaGlass/Views/DashboardView.swift */; };
+		A0100000000000000000000E /* Sources/CodexQuotaGlass/Views/QuotaEstimateCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0100000000000000000000A /* Sources/CodexQuotaGlass/Views/QuotaEstimateCard.swift */; };
 		A01000000000000000000005 /* Sources/CodexQuotaGlass/Views/MenuBarPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F01000000000000000000005 /* Sources/CodexQuotaGlass/Views/MenuBarPanel.swift */; };
 		A01000000000000000000006 /* Sources/CodexQuotaGlass/Views/MenuBarStatusLabel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F01000000000000000000006 /* Sources/CodexQuotaGlass/Views/MenuBarStatusLabel.swift */; };
 		A01000000000000000000007 /* Sources/CodexQuotaGlass/Views/QuotaMetricCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = F01000000000000000000007 /* Sources/CodexQuotaGlass/Views/QuotaMetricCard.swift */; };
@@ -28,6 +29,7 @@
 		B01000000000000000000006 /* Sources/CodexQuotaKit/QuotaSnapshotCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = F02000000000000000000006 /* Sources/CodexQuotaKit/QuotaSnapshotCache.swift */; };
 		B01000000000000000000007 /* Sources/CodexQuotaKit/CodexLocalUsageProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = F02000000000000000000007 /* Sources/CodexQuotaKit/CodexLocalUsageProvider.swift */; };
 		B01000000000000000000008 /* Sources/CodexQuotaKit/CodexLocalUsageSummaryCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = F02000000000000000000008 /* Sources/CodexQuotaKit/CodexLocalUsageSummaryCache.swift */; };
+		B0100000000000000000000A /* Sources/CodexQuotaKit/QuotaEstimateHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0200000000000000000000A /* Sources/CodexQuotaKit/QuotaEstimateHistory.swift */; };
 		B01000000000000000000009 /* Sources/CodexQuotaKit/CodexAccountAPIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = F02000000000000000000009 /* Sources/CodexQuotaKit/CodexAccountAPIClient.swift */; };
 		C01000000000000000000001 /* Extensions/CodexQuotaWidgets/CodexQuotaWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = F03000000000000000000001 /* Extensions/CodexQuotaWidgets/CodexQuotaWidgets.swift */; };
 		C01000000000000000000002 /* CodexQuotaKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = P00000000000000000000002 /* CodexQuotaKit.framework */; };
@@ -102,6 +104,7 @@
 		F01000000000000000000002 /* Sources/CodexQuotaGlass/Support/QuotaViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/CodexQuotaGlass/Support/QuotaViewModel.swift; sourceTree = "<group>"; };
 		F01000000000000000000003 /* Sources/CodexQuotaGlass/Support/GlassSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/CodexQuotaGlass/Support/GlassSupport.swift; sourceTree = "<group>"; };
 		F01000000000000000000004 /* Sources/CodexQuotaGlass/Views/DashboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/CodexQuotaGlass/Views/DashboardView.swift; sourceTree = "<group>"; };
+		F0100000000000000000000A /* Sources/CodexQuotaGlass/Views/QuotaEstimateCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/CodexQuotaGlass/Views/QuotaEstimateCard.swift; sourceTree = "<group>"; };
 		F01000000000000000000005 /* Sources/CodexQuotaGlass/Views/MenuBarPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/CodexQuotaGlass/Views/MenuBarPanel.swift; sourceTree = "<group>"; };
 		F01000000000000000000006 /* Sources/CodexQuotaGlass/Views/MenuBarStatusLabel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/CodexQuotaGlass/Views/MenuBarStatusLabel.swift; sourceTree = "<group>"; };
 		F01000000000000000000007 /* Sources/CodexQuotaGlass/Views/QuotaMetricCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/CodexQuotaGlass/Views/QuotaMetricCard.swift; sourceTree = "<group>"; };
@@ -115,6 +118,7 @@
 		F02000000000000000000006 /* Sources/CodexQuotaKit/QuotaSnapshotCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/CodexQuotaKit/QuotaSnapshotCache.swift; sourceTree = "<group>"; };
 		F02000000000000000000007 /* Sources/CodexQuotaKit/CodexLocalUsageProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/CodexQuotaKit/CodexLocalUsageProvider.swift; sourceTree = "<group>"; };
 		F02000000000000000000008 /* Sources/CodexQuotaKit/CodexLocalUsageSummaryCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/CodexQuotaKit/CodexLocalUsageSummaryCache.swift; sourceTree = "<group>"; };
+		F0200000000000000000000A /* Sources/CodexQuotaKit/QuotaEstimateHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/CodexQuotaKit/QuotaEstimateHistory.swift; sourceTree = "<group>"; };
 		F02000000000000000000009 /* Sources/CodexQuotaKit/CodexAccountAPIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/CodexQuotaKit/CodexAccountAPIClient.swift; sourceTree = "<group>"; };
 		F03000000000000000000001 /* Extensions/CodexQuotaWidgets/CodexQuotaWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Extensions/CodexQuotaWidgets/CodexQuotaWidgets.swift; sourceTree = "<group>"; };
 		F03000000000000000000002 /* Extensions/CodexQuotaWidgets/CodexQuotaWidgets.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Extensions/CodexQuotaWidgets/CodexQuotaWidgets.entitlements; sourceTree = "<group>"; };
@@ -186,6 +190,7 @@
 				F01000000000000000000009 /* Sources/CodexQuotaGlass/Support/AppUpdateManager.swift */,
 				F01000000000000000000003 /* Sources/CodexQuotaGlass/Support/GlassSupport.swift */,
 				F01000000000000000000004 /* Sources/CodexQuotaGlass/Views/DashboardView.swift */,
+				F0100000000000000000000A /* Sources/CodexQuotaGlass/Views/QuotaEstimateCard.swift */,
 				F01000000000000000000005 /* Sources/CodexQuotaGlass/Views/MenuBarPanel.swift */,
 				F01000000000000000000006 /* Sources/CodexQuotaGlass/Views/MenuBarStatusLabel.swift */,
 				F01000000000000000000007 /* Sources/CodexQuotaGlass/Views/QuotaMetricCard.swift */,
@@ -206,6 +211,7 @@
 				F02000000000000000000006 /* Sources/CodexQuotaKit/QuotaSnapshotCache.swift */,
 				F02000000000000000000007 /* Sources/CodexQuotaKit/CodexLocalUsageProvider.swift */,
 				F02000000000000000000008 /* Sources/CodexQuotaKit/CodexLocalUsageSummaryCache.swift */,
+				F0200000000000000000000A /* Sources/CodexQuotaKit/QuotaEstimateHistory.swift */,
 			);
 			name = CodexQuotaKit;
 			sourceTree = "<group>";
@@ -361,6 +367,7 @@
 				A0100000000000000000000D /* Sources/CodexQuotaGlass/Support/AppUpdateManager.swift in Sources */,
 				A01000000000000000000003 /* Sources/CodexQuotaGlass/Support/GlassSupport.swift in Sources */,
 				A01000000000000000000004 /* Sources/CodexQuotaGlass/Views/DashboardView.swift in Sources */,
+				A0100000000000000000000E /* Sources/CodexQuotaGlass/Views/QuotaEstimateCard.swift in Sources */,
 				A01000000000000000000005 /* Sources/CodexQuotaGlass/Views/MenuBarPanel.swift in Sources */,
 				A01000000000000000000006 /* Sources/CodexQuotaGlass/Views/MenuBarStatusLabel.swift in Sources */,
 				A01000000000000000000007 /* Sources/CodexQuotaGlass/Views/QuotaMetricCard.swift in Sources */,
@@ -381,6 +388,7 @@
 				B01000000000000000000006 /* Sources/CodexQuotaKit/QuotaSnapshotCache.swift in Sources */,
 				B01000000000000000000007 /* Sources/CodexQuotaKit/CodexLocalUsageProvider.swift in Sources */,
 				B01000000000000000000008 /* Sources/CodexQuotaKit/CodexLocalUsageSummaryCache.swift in Sources */,
+				B0100000000000000000000A /* Sources/CodexQuotaKit/QuotaEstimateHistory.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -534,7 +542,7 @@
 					CODE_SIGN_ENTITLEMENTS = CodexQuotaGlass.entitlements;
 					CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 26;
+				CURRENT_PROJECT_VERSION = 28;
 				DEVELOPMENT_TEAM = C4ZGXC6MY9;
 				ENABLE_DEBUG_DYLIB = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -544,7 +552,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.1.5;
+				MARKETING_VERSION = 1.1.6;
 				PRODUCT_BUNDLE_IDENTIFIER = com.local.CodexQuotaGlass;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -559,7 +567,7 @@
 					CODE_SIGN_ENTITLEMENTS = CodexQuotaGlass.entitlements;
 					CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 26;
+				CURRENT_PROJECT_VERSION = 28;
 				DEVELOPMENT_TEAM = C4ZGXC6MY9;
 				ENABLE_DEBUG_DYLIB = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -569,7 +577,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.1.5;
+				MARKETING_VERSION = 1.1.6;
 				PRODUCT_BUNDLE_IDENTIFIER = com.local.CodexQuotaGlass;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -582,7 +590,7 @@
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 26;
+				CURRENT_PROJECT_VERSION = 28;
 				DEFINES_MODULE = YES;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_DEBUG_DYLIB = NO;
@@ -594,7 +602,7 @@
 					"$(inherited)",
 					"@loader_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.1.5;
+				MARKETING_VERSION = 1.1.6;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-lsqlite3",
@@ -612,7 +620,7 @@
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 26;
+				CURRENT_PROJECT_VERSION = 28;
 				DEFINES_MODULE = YES;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_DEBUG_DYLIB = NO;
@@ -624,7 +632,7 @@
 					"$(inherited)",
 					"@loader_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.1.5;
+				MARKETING_VERSION = 1.1.6;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-lsqlite3",
@@ -644,7 +652,7 @@
 					CODE_SIGN_ENTITLEMENTS = Extensions/CodexQuotaWidgets/CodexQuotaWidgets.entitlements;
 					CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 26;
+				CURRENT_PROJECT_VERSION = 28;
 				DEVELOPMENT_TEAM = C4ZGXC6MY9;
 				ENABLE_DEBUG_DYLIB = NO;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -655,7 +663,7 @@
 					"@executable_path/../../Frameworks",
 					"@loader_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.1.5;
+				MARKETING_VERSION = 1.1.6;
 				PRODUCT_BUNDLE_IDENTIFIER = com.local.CodexQuotaGlass.CodexQuotaWidgets;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -671,7 +679,7 @@
 					CODE_SIGN_ENTITLEMENTS = Extensions/CodexQuotaWidgets/CodexQuotaWidgets.entitlements;
 					CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 26;
+				CURRENT_PROJECT_VERSION = 28;
 				DEVELOPMENT_TEAM = C4ZGXC6MY9;
 				ENABLE_DEBUG_DYLIB = NO;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -682,7 +690,7 @@
 					"@executable_path/../../Frameworks",
 					"@loader_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.1.5;
+				MARKETING_VERSION = 1.1.6;
 				PRODUCT_BUNDLE_IDENTIFIER = com.local.CodexQuotaGlass.CodexQuotaWidgets;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;

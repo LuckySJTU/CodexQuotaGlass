@@ -4,6 +4,58 @@ import XCTest
 @testable import CodexQuotaKit
 
 final class CodexLocalUsageProviderTests: XCTestCase {
+  func testEstimateResumesAtCompleteLineAndKeepsTotalDeduplication() async throws {
+    let fixture = try UsageFixture()
+    defer { fixture.remove() }
+    let provider = CodexLocalUsageProvider(
+      codexDirectory: fixture.codexDirectory, stateLedgerFileURL: fixture.ledgerURL
+    )
+    let reset = fixture.eventDate.addingTimeInterval(604_800)
+    var quota = QuotaSnapshot(
+      fiveHour: .unavailable(kind: .fiveHour),
+      weekly: RateLimitWindow(kind: .weekly, usedPercent: 10, windowMinutes: 10_080, resetsAt: reset),
+      capturedAt: fixture.now, source: "test"
+    )
+    let sessions = fixture.codexDirectory.appendingPathComponent("sessions")
+    try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
+    let logURL = sessions.appendingPathComponent("test.jsonl")
+    let formatter = ISO8601DateFormatter()
+    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    let timestamp = formatter.string(from: fixture.eventDate)
+    func line(_ total: Int) -> String {
+      """
+      {"timestamp":"\(timestamp)","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":\(total)}},"rate_limits":{"limit_id":"codex","primary":{"window_minutes":300},"secondary":{"window_minutes":10080,"resets_at":\(Int(reset.timeIntervalSince1970)),"used_percent":10}}}}
+
+      """
+    }
+    let next = line(150)
+    try Data((line(100) + next.prefix(100)).utf8).write(to: logURL)
+    let first = await provider.loadUsage(snapshot: quota, accountID: "A", history: .init(), now: fixture.now)
+    XCTAssertEqual(first.history.tokens, 100)
+    let restarted = CodexLocalUsageProvider(
+      codexDirectory: fixture.codexDirectory, stateLedgerFileURL: fixture.ledgerURL
+    )
+    var otherLocale = Calendar.current
+    otherLocale.locale = Locale(identifier: "fr_FR")
+    let restored = await restarted.loadSummary(now: fixture.now, calendar: otherLocale)
+    XCTAssertEqual(restored.cacheHitFileCount, 1)
+    XCTAssertEqual(restored.summary(for: .allTime).metrics.totalTokens, 100)
+    let handle = try FileHandle(forWritingTo: logURL)
+    try handle.seekToEnd()
+    try handle.write(contentsOf: Data((next.dropFirst(100) + next).utf8))
+    try handle.close()
+    quota.capturedAt.addTimeInterval(60)
+    let second = await restarted.loadUsage(snapshot: quota, accountID: "A", history: first.history, now: fixture.now)
+    XCTAssertEqual(second.summary.summary(for: .allTime).metrics.totalTokens, 150)
+    XCTAssertEqual(second.summary.summary(for: .allTime).requestCount, 2)
+    XCTAssertEqual(second.history.tokens, 150)
+    XCTAssertEqual(second.history.samples.map(\.totalTokens), [1000, 1500])
+    quota.capturedAt.addTimeInterval(60)
+    let unchanged = await restarted.loadUsage(snapshot: quota, accountID: "A", history: second.history, now: fixture.now)
+    XCTAssertEqual(unchanged.summary.cacheHitFileCount, 1)
+    XCTAssertEqual(unchanged.history, second.history)
+  }
+
   func testStateFallbackSurvivesRefreshDatabaseGrowthAndRowRemoval() async throws {
     let fixture = try UsageFixture()
     defer { fixture.remove() }

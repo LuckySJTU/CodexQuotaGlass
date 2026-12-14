@@ -50,6 +50,21 @@ public struct CodexAuthTokens: Codable, Equatable, Sendable {
   public var refreshToken: String?
   public var accountID: String?
 
+  // Browser OAuth responses can omit the top-level account ID.
+  public var usageAccountID: String? {
+    if let accountID, !accountID.isEmpty { return accountID }
+    for token in [idToken, accessToken].compactMap({ $0 }) {
+      let parts = token.split(separator: ".")
+      if parts.count >= 2, let data = Data(base64URLEncoded: String(parts[1])),
+         let claims = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+         let auth = claims["https://api.openai.com/auth"] as? [String: Any],
+         let id = auth["chatgpt_account_id"] as? String, !id.isEmpty {
+        return id
+      }
+    }
+    return nil
+  }
+
   public init(
     idToken: String? = nil,
     accessToken: String,
